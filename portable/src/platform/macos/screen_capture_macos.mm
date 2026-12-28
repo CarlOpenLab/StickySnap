@@ -1,6 +1,7 @@
 #include "platform/platform.h"
 
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 
@@ -37,20 +38,52 @@ QImage imageFromCGImage(CGImageRef cgImage) {
   const size_t height = CGImageGetHeight(cgImage);
   if (width == 0 || height == 0) return {};
 
-  CGDataProviderRef provider = CGImageGetDataProvider(cgImage);
-  if (!provider) return {};
-  CFDataRef data = CGDataProviderCopyData(provider);
-  if (!data) return {};
+  const size_t bpp = CGImageGetBitsPerPixel(cgImage);
+  const CGBitmapInfo info = CGImageGetBitmapInfo(cgImage);
+  const CGBitmapInfo order = info & kCGBitmapByteOrderMask;
+  const CGImageAlphaInfo alpha =
+      static_cast<CGImageAlphaInfo>(info & kCGBitmapAlphaInfoMask);
+  const bool fastBgra32 =
+      bpp == 32 && order == kCGBitmapByteOrder32Little &&
+      (alpha == kCGImageAlphaPremultipliedFirst ||
+       alpha == kCGImageAlphaNoneSkipFirst);
 
-  const uint8_t* bytes = CFDataGetBytePtr(data);
-  const size_t stride = CGImageGetBytesPerRow(cgImage);
   QImage image(static_cast<int>(width), static_cast<int>(height),
                QImage::Format_ARGB32_Premultiplied);
-  for (size_t y = 0; y < height; ++y) {
-    std::memcpy(image.scanLine(static_cast<int>(y)), bytes + y * stride,
-                width * 4);
+  if (fastBgra32) {
+    CGDataProviderRef provider = CGImageGetDataProvider(cgImage);
+    if (!provider) return {};
+    CFDataRef data = CGDataProviderCopyData(provider);
+    if (!data) return {};
+
+    const uint8_t* bytes = CFDataGetBytePtr(data);
+    const size_t stride = CGImageGetBytesPerRow(cgImage);
+    for (size_t y = 0; y < height; ++y) {
+      std::memcpy(image.scanLine(static_cast<int>(y)), bytes + y * stride,
+                  width * 4);
+    }
+    CFRelease(data);
+    return image;
   }
-  CFRelease(data);
+
+  // Fallback for HDR / 10-bit / non-BGRA displays: convert cleanly to 32-bit
+  // premultiplied BGRA without losing pixel dimensions.
+  CGColorSpaceRef colorSpace = CGImageGetColorSpace(cgImage);
+  CGColorSpaceRef ownedSpace = nullptr;
+  if (!colorSpace || CGColorSpaceGetModel(colorSpace) != kCGColorSpaceModelRGB) {
+    ownedSpace = CGColorSpaceCreateDeviceRGB();
+    colorSpace = ownedSpace;
+  }
+  CGContextRef context = CGBitmapContextCreate(
+      image.bits(), width, height, 8, static_cast<size_t>(image.bytesPerLine()),
+      colorSpace,
+      static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst) |
+          static_cast<uint32_t>(kCGBitmapByteOrder32Little));
+  if (ownedSpace) CGColorSpaceRelease(ownedSpace);
+  if (!context) return {};
+  CGContextSetBlendMode(context, kCGBlendModeCopy);
+  CGContextDrawImage(context, CGRectMake(0, 0, width, height), cgImage);
+  CGContextRelease(context);
   return image;
 }
 
@@ -113,11 +146,29 @@ QVector<DisplayCapture> captureDisplays(QString* error) {
     SCContentFilter* filter =
         [[SCContentFilter alloc] initWithDisplay:display
                                excludingWindows:ownWindows];
+    QScreen* screen = screenForFrame(display.frame);
+
+    // SCDisplay.width/height are in logical points, not backing pixels.
+    // Multiply by pointPixelScale (or the screen DPR) so Retina displays
+    // capture at full native resolution instead of a blurry 1x downscale.
+    qreal scale = filter.pointPixelScale > 0.0f
+                      ? static_cast<qreal>(filter.pointPixelScale)
+                      : 1.0;
+    if (screen && screen->devicePixelRatio() > scale) {
+      scale = screen->devicePixelRatio();
+    }
+    const size_t pixelWidth =
+        std::max<size_t>(1, static_cast<size_t>(qRound(display.width * scale)));
+    const size_t pixelHeight =
+        std::max<size_t>(1, static_cast<size_t>(qRound(display.height * scale)));
+
     SCStreamConfiguration* configuration = [[SCStreamConfiguration alloc] init];
-    configuration.width = display.width;
-    configuration.height = display.height;
+    configuration.width = pixelWidth;
+    configuration.height = pixelHeight;
     configuration.showsCursor = NO;
+    configuration.scalesToFit = NO;
     configuration.captureResolution = SCCaptureResolutionBest;
+    configuration.pixelFormat = kCVPixelFormatType_32BGRA;
 
     __block CGImageRef cgImage = NULL;
     __block NSError* captureError = nil;
@@ -155,7 +206,7 @@ QVector<DisplayCapture> captureDisplays(QString* error) {
     capture.geometry = QRect(qRound(frame.origin.x), qRound(frame.origin.y),
                              qRound(frame.size.width),
                              qRound(frame.size.height));
-    capture.screen = screenForFrame(frame);
+    capture.screen = screen;
     if (capture.geometry.width() > 0) {
       capture.dpr = static_cast<qreal>(capture.image.width()) /
                     static_cast<qreal>(capture.geometry.width());

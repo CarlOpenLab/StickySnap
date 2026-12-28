@@ -115,7 +115,7 @@ class PinWindow : public QWidget {
   bool drawing_ = false;
   bool passThroughBeforeEdit_ = false;
   int activeTool_ = -1;
-  int activeColorIndex_ = 4;
+  int activeColorIndex_ = 0;
   int activeWidthIndex_ = 1;
   ToolbarWidget* toolbar_ = nullptr;
 

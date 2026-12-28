@@ -3,7 +3,7 @@
 ; 期望 working directory 为仓库根目录，Qt 部署产物位于 build-qt\deploy\
 
 #ifndef AppVersion
-#define AppVersion "0.0.2"
+#define AppVersion "0.0.3"
 #endif
 
 [Setup]

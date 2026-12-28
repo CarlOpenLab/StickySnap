@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="256" y1="168" x2="256" y2="338" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#96C5FF"/>
+      <stop offset="100%" stop-color="#D7E9FF"/>
+    </linearGradient>
+    <linearGradient id="mountain" x1="230" y1="224" x2="230" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2F6FED"/>
+      <stop offset="100%" stop-color="#1E5AE0"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D56E8"/>
+    </linearGradient>
+    <linearGradient id="backCard" x1="170" y1="210" x2="380" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D9E6FF"/>
+      <stop offset="100%" stop-color="#C6DAFF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Layered pinned shadow card behind the main screenshot frame -->
+  <g transform="rotate(-11 280 296)">
+    <rect x="172" y="218" width="218" height="156" rx="28" fill="url(#backCard)"/>
+  </g>
+
+  <!-- Main tilted screenshot frame -->
+  <g transform="rotate(-11 236 274)">
+    <!-- Dark crisp bezel -->
+    <rect x="122" y="182" width="228" height="168" rx="34" fill="#181C24"/>
+    <!-- Clean white photo mat -->
+    <rect x="142" y="202" width="188" height="128" rx="20" fill="#FFFFFF"/>
+    <!-- Sky viewport -->
+    <rect x="158" y="216" width="156" height="100" rx="12" fill="url(#sky)"/>
+    <!-- Mountain peaks -->
+    <path d="M158 304 L204 256 C210 250 220 250 226 256 L256 286 L274 268 C280 262 290 262 296 268 L314 286 L314 304 C314 311 309 316 302 316 L170 316 C163 316 158 311 158 304 Z" fill="url(#mountain)"/>
+    <!-- Sun -->
+    <circle cx="274" cy="244" r="16" fill="#FFFFFF"/>
+  </g>
+
+  <!-- Twin snap-sparkle accents at top right -->
+  <rect x="311" y="102" width="24" height="56" rx="12" transform="rotate(14 323 130)" fill="url(#spark)"/>
+  <rect x="352" y="132" width="24" height="56" rx="12" transform="rotate(47 364 160)" fill="url(#spark)"/>
+</svg>

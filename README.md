@@ -14,7 +14,7 @@ Snipaste 式截图 + 贴图工具 · Windows 原生版 + 三平台 Qt 6 全功�
 [![windows-build](https://github.com/CarlOpenLab/StickySnap/actions/workflows/windows.yml/badge.svg)](https://github.com/CarlOpenLab/StickySnap/actions/workflows/windows.yml)
 [![pages](https://github.com/CarlOpenLab/StickySnap/actions/workflows/pages.yml/badge.svg)](https://github.com/CarlOpenLab/StickySnap/actions/workflows/pages.yml)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64%20%7C%20macOS%2014%2B%20%7C%20Linux%20X11-2F6FED)
-![version](https://img.shields.io/badge/version-v0.0.2-2F6FED)
+![version](https://img.shields.io/badge/version-v0.0.3-2F6FED)
 ![milestone](https://img.shields.io/badge/milestone-M0-2F6FED)
 ![runtime](https://img.shields.io/badge/runtime-Win32%20%7C%20Qt%206-4ADE80)
 ![license](https://img.shields.io/badge/license-MIT-2F6FED)
@@ -88,7 +88,7 @@ StickySnap 的取舍很明确：**贴图优先**。长截图这类能力还没�
 
 ## 下载
 
-最新稳定版 **v0.0.2**。直接下载（始终指向最新 Release）：
+最新稳定版 **v0.0.3**。直接下载（始终指向最新 Release）：
 
 | 平台 | 安装包 | 便携版 |
 |---|---|---|

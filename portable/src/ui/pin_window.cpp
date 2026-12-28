@@ -253,6 +253,7 @@ void PinWindow::refreshDisplayImage() {
   displayImage_ = annotations_.empty()
                       ? QImage()
                       : annotations_.flatten(image_);
+  if (!displayImage_.isNull()) displayImage_.setDevicePixelRatio(dpr_);
   update();
 }
 
@@ -268,16 +269,45 @@ void PinWindow::saveAnnotations() {
 void PinWindow::positionToolbar() {
   if (!toolbar_) return;
   toolbar_->adjustSize();
-  const int toolbarHeight = toolbar_->height();
+  const int tw = toolbar_->width();
+  const int th = toolbar_->height();
+  constexpr int kGap = 8;
+  constexpr int kMargin = 8;
 
-  const QPoint globalBottom = mapToGlobal(QPoint(0, height()));
-  QScreen* screen = QGuiApplication::screenAt(globalBottom);
+  const QRect pinRect(pos(), size());
+  QScreen* screen = QGuiApplication::screenAt(pinRect.center());
   if (!screen) screen = QGuiApplication::primaryScreen();
-  bool fitsBelow = true;
-  if (screen) {
-    fitsBelow = globalBottom.y() + toolbarHeight + 8 <= screen->geometry().bottom();
+  const QRect bounds = screen ? screen->availableGeometry()
+                              : QRect(0, 0, 1920, 1080);
+
+  const int minX = bounds.left() + kMargin;
+  const int maxX = std::max(minX, bounds.right() - tw - kMargin);
+  const int minY = bounds.top() + kMargin;
+  const int maxY = std::max(minY, bounds.bottom() - th - kMargin);
+
+  const int alignRightX = std::clamp(pinRect.right() - tw + 1, minX, maxX);
+  const int alignBottomY = std::clamp(pinRect.bottom() - th + 1, minY, maxY);
+
+  int x = alignRightX;
+  int y = alignBottomY;
+  if (pinRect.bottom() + kGap + th <= bounds.bottom() - kMargin) {
+    x = alignRightX;
+    y = pinRect.bottom() + kGap;
+  } else if (pinRect.top() - kGap - th >= bounds.top() + kMargin) {
+    x = alignRightX;
+    y = pinRect.top() - kGap - th;
+  } else if (pinRect.left() - kGap - tw >= bounds.left() + kMargin) {
+    x = pinRect.left() - kGap - tw;
+    y = alignBottomY;
+  } else if (pinRect.right() + kGap + tw <= bounds.right() - kMargin) {
+    x = pinRect.right() + kGap;
+    y = alignBottomY;
+  } else {
+    x = std::clamp(pinRect.right() - tw - kMargin, minX, maxX);
+    y = std::clamp(pinRect.bottom() - th - kMargin, minY, maxY);
   }
-  toolbar_->move(0, fitsBelow ? height() : -toolbarHeight);
+
+  toolbar_->move(x, y);
   toolbar_->raise();
 }
 
@@ -291,6 +321,13 @@ void PinWindow::setEditMode(bool enabled) {
     if (passThrough_) setPassThrough(false);
     if (!toolbar_) {
       toolbar_ = new ToolbarWidget(ToolbarWidget::Pin, this);
+      toolbar_->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
+                               Qt::WindowStaysOnTopHint |
+                               Qt::NoDropShadowWindowHint);
+      toolbar_->setAttribute(Qt::WA_ShowWithoutActivating);
+      toolbar_->setAccent(core::pinAppearance().accent);
+      activeColorIndex_ = toolbar_->colorIndex();
+      activeWidthIndex_ = toolbar_->widthIndex();
       connect(toolbar_, &ToolbarWidget::toolChanged, this,
               [this](int tool) { activeTool_ = tool; });
       connect(toolbar_, &ToolbarWidget::colorChanged, this,
@@ -341,7 +378,10 @@ void PinWindow::showEvent(QShowEvent* event) {
 
 void PinWindow::paintEvent(QPaintEvent*) {
   QPainter painter(this);
-  painter.setRenderHint(QPainter::SmoothPixmapTransform, zoom_ != 1.0);
+  const bool exactPixelScale =
+      qFuzzyCompare(zoom_, 1.0) &&
+      qFuzzyCompare(dpr_, devicePixelRatioF());
+  painter.setRenderHint(QPainter::SmoothPixmapTransform, !exactPixelScale);
   const QRectF target(0, 0, width(), height());
 
   if (kind_ == core::PinKind::Animated) {
@@ -636,6 +676,7 @@ void PinWindow::contextMenuEvent(QContextMenuEvent* event) {
 }
 
 void PinWindow::closeEvent(QCloseEvent* event) {
+  if (toolbar_) toolbar_->hide();
   emit closed(this);
   QWidget::closeEvent(event);
 }

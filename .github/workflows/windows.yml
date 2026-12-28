@@ -76,7 +76,7 @@ jobs:
           choco upgrade innosetup -y --no-progress
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (!(Test-Path $iscc)) { throw "ISCC.exe not found at $iscc" }
-          & $iscc '/DAppVersion=0.0.2' 'packaging\windows\StickySnap.iss'
+          & $iscc '/DAppVersion=0.0.3' 'packaging\windows\StickySnap.iss'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload artifact

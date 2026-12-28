@@ -91,6 +91,7 @@ class OverlayWindow : public QWidget {
   bool pendingRepick_ = false;  // pressed outside the selection; a drag past
                                 // the threshold restarts the selection
   bool drawing_ = false;
+  bool toolbarHiddenForDrawing_ = false;
   core::Shape preview_;
   QImage mosaicPreviewCache_;
   bool mosaicPreviewDirty_ = true;

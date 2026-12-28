@@ -33,8 +33,8 @@ platform::DisplayCapture makeCapture(int width, int height) {
   return capture;
 }
 
-bool isAnnotationBlue(const QColor& color) {
-  return color.blue() > 180 && color.red() < 120 && color.green() < 170;
+bool isAnnotationRed(const QColor& color) {
+  return color.red() > 180 && color.green() < 110 && color.blue() < 110;
 }
 
 QImage renderToolOnCapture(int tool, const QImage& base, qreal dpr = 1.0,
@@ -63,8 +63,9 @@ QImage renderToolOnCapture(int tool, const QImage& base, qreal dpr = 1.0,
 
   auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
   if (!toolbar) return {};
+  // 左侧 10px 拖动手柄 + 3px 间距 → 第一个工具按钮中心 x = 31.5
   QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier,
-                    QPoint(qRound(18.5 + 29.0 * tool), 19));
+                    QPoint(qRound(31.5 + 29.0 * tool), 19));
   QTest::qWait(5);
 
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, start);
@@ -95,6 +96,8 @@ class UiRenderTest : public QObject {
   void pinWindowRendersAtLogicalSize();
   void toolbarUsesLandingPageLayout();
   void toolbarHitTargetsFollowLandingPageLayout();
+  void bottomRightSelectionKeepsToolbarOutside();
+  void fullscreenSelectionAllowsToolbarDragAndAutoHide();
   void rectEndsAtReleasePoint();
   void ellipseEndsAtReleasePoint();
   void arrowEndsAtReleasePoint();
@@ -149,8 +152,10 @@ void UiRenderTest::overlaySelectionShowsToolbarAndCommits() {
 
 void UiRenderTest::toolbarUsesLandingPageLayout() {
   ui::ToolbarWidget toolbar(ui::ToolbarWidget::Overlay);
-  // 新增 OCR 动作后第一行 5 个动作按钮：6 工具+撤销+5 动作 → 378。
-  QCOMPARE(toolbar.size(), QSize(380, 79));
+  // 左侧拖动手柄 (10 + 3) + 6 工具 + 撤销 + 5 动作 → 393。
+  QCOMPARE(toolbar.size(), QSize(393, 79));
+  // 默认标注色为红色（索引 0）。
+  QCOMPARE(toolbar.colorIndex(), 0);
 
   const QPixmap shot = toolbar.grab();
   QVERIFY(!shot.isNull());
@@ -166,12 +171,15 @@ void UiRenderTest::toolbarHitTargetsFollowLandingPageLayout() {
   QSignalSpy colorSpy(&toolbar, &ui::ToolbarWidget::colorChanged);
   QSignalSpy widthSpy(&toolbar, &ui::ToolbarWidget::widthChanged);
 
-  QTest::mouseClick(&toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(19, 19));
+  QCOMPARE(toolbar.colorIndex(), 0);
+
+  QTest::mouseClick(&toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(31, 19));
   QCOMPARE(toolbar.activeTool(), 0);
   QCOMPARE(toolSpy.count(), 1);
 
-  QTest::mouseClick(&toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(15, 61));
-  QCOMPARE(toolbar.colorIndex(), 0);
+  // 点击第 2 个颜色（索引 1）验证切色。
+  QTest::mouseClick(&toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(36, 61));
+  QCOMPARE(toolbar.colorIndex(), 1);
   QCOMPARE(colorSpy.count(), 1);
 
   QTest::mouseClick(&toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(219, 61));
@@ -181,13 +189,109 @@ void UiRenderTest::toolbarHitTargetsFollowLandingPageLayout() {
   toolbar.close();
 }
 
+void UiRenderTest::bottomRightSelectionKeepsToolbarOutside() {
+  ui::OverlayWindow overlay(
+      makeCapture(900, 600), core::Settings{}, [](const QImage&, const QPoint&) {},
+      [] {});
+  overlay.show();
+  QTest::qWait(10);
+
+  // 1) 右下角选区：工具栏应放在选区上方，完全不遮挡选区。
+  const QRect bottomRightSel(550, 440, 340, 150);
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier,
+                    bottomRightSel.topLeft());
+  QTest::mouseMove(&overlay, bottomRightSel.bottomRight());
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier,
+                      bottomRightSel.bottomRight());
+  QTest::qWait(10);
+
+  auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
+  QVERIFY(toolbar != nullptr);
+  QVERIFY(toolbar->isVisible());
+  QVERIFY2(!toolbar->geometry().intersects(bottomRightSel),
+           "toolbar must not overlap a bottom-right selection");
+  QVERIFY2(toolbar->geometry().bottom() < bottomRightSel.top(),
+           "toolbar should sit above a bottom-right selection");
+
+  const QPixmap shot = overlay.grab();
+  QVERIFY(!shot.isNull());
+  QVERIFY(shot.save(
+      scratchFile(QStringLiteral("stickysnap-overlay-bottom-right.png"))));
+
+  // 2) 右侧通高选区（上下都没空位）：工具栏应放在选区左侧，不遮挡选区。
+  {
+    ui::OverlayWindow tallOverlay(
+        makeCapture(900, 600), core::Settings{},
+        [](const QImage&, const QPoint&) {}, [] {});
+    tallOverlay.show();
+    QTest::qWait(10);
+
+    const QRect tallRightSel(560, 10, 330, 580);
+    QTest::mousePress(&tallOverlay, Qt::LeftButton, Qt::NoModifier,
+                      tallRightSel.topLeft());
+    QTest::mouseMove(&tallOverlay, tallRightSel.bottomRight());
+    QTest::mouseRelease(&tallOverlay, Qt::LeftButton, Qt::NoModifier,
+                        tallRightSel.bottomRight());
+    QTest::qWait(10);
+
+    auto* tallToolbar = tallOverlay.findChild<ui::ToolbarWidget*>();
+    QVERIFY(tallToolbar != nullptr);
+    QVERIFY(tallToolbar->isVisible());
+    QVERIFY2(!tallToolbar->geometry().intersects(tallRightSel),
+             "toolbar must not overlap a full-height right-edge selection");
+    QVERIFY2(tallToolbar->geometry().right() < tallRightSel.left(),
+             "toolbar should sit to the left of a full-height right-edge selection");
+  }
+}
+
+void UiRenderTest::fullscreenSelectionAllowsToolbarDragAndAutoHide() {
+  ui::OverlayWindow overlay(
+      makeCapture(900, 600), core::Settings{}, [](const QImage&, const QPoint&) {},
+      [] {});
+  overlay.show();
+  QTest::qWait(10);
+
+  // 全屏选区（避开 QtTest 将 QPoint(0,0) 视作居中的特例）：四周都放不下，
+  // 工具栏在右下角内侧，但支持拖动挪开且绘制时自动隐藏。
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(1, 1));
+  QTest::mouseMove(&overlay, QPoint(899, 599));
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier,
+                      QPoint(899, 599));
+  QTest::qWait(10);
+
+  auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
+  QVERIFY(toolbar != nullptr);
+  QVERIFY(toolbar->isVisible());
+
+  // 拖动左侧手柄将工具栏从右下角挪开，便于标注右下角内容。
+  const QPoint beforeDrag = toolbar->pos();
+  QTest::mousePress(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(10, 19));
+  QTest::mouseMove(toolbar, QPoint(-200, -150));
+  QTest::mouseRelease(toolbar, Qt::LeftButton, Qt::NoModifier,
+                      QPoint(-200, -150));
+  QTest::qWait(10);
+  QVERIFY2(toolbar->pos() != beforeDrag,
+           "dragging the toolbar grip should move the toolbar out of the way");
+
+  // 选中矩形工具后开始绘制，工具栏在拖动期间自动隐藏，松手后恢复显示。
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(31, 19));
+  QCOMPARE(toolbar->activeTool(), 0);
+
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
+  QVERIFY(!toolbar->isVisible());
+  QTest::mouseMove(&overlay, QPoint(300, 250));
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier,
+                      QPoint(300, 250));
+  QVERIFY(toolbar->isVisible());
+}
+
 void UiRenderTest::rectEndsAtReleasePoint() {
   const QImage committed = renderShapeTool(0);
   QVERIFY(!committed.isNull());
   QCOMPARE(committed.size(), QSize(400, 300));
   QVERIFY(committed.save(scratchFile(QStringLiteral("stickysnap-rect.png"))));
-  QVERIFY2(isAnnotationBlue(committed.pixelColor(300, 150)),
-           "rect right edge should be at the release point");
+  QVERIFY2(isAnnotationRed(committed.pixelColor(300, 150)),
+           "rect right edge should be at the release point in default red");
 }
 
 void UiRenderTest::ellipseEndsAtReleasePoint() {
@@ -195,8 +299,8 @@ void UiRenderTest::ellipseEndsAtReleasePoint() {
   QVERIFY(!committed.isNull());
   QCOMPARE(committed.size(), QSize(400, 300));
   QVERIFY(committed.save(scratchFile(QStringLiteral("stickysnap-ellipse.png"))));
-  QVERIFY2(isAnnotationBlue(committed.pixelColor(300, 150)),
-           "ellipse right edge should be at the release point");
+  QVERIFY2(isAnnotationRed(committed.pixelColor(300, 150)),
+           "ellipse right edge should be at the release point in default red");
 }
 
 void UiRenderTest::arrowEndsAtReleasePoint() {
@@ -204,8 +308,8 @@ void UiRenderTest::arrowEndsAtReleasePoint() {
   QVERIFY(!committed.isNull());
   QCOMPARE(committed.size(), QSize(400, 300));
   QVERIFY(committed.save(scratchFile(QStringLiteral("stickysnap-arrow.png"))));
-  QVERIFY2(isAnnotationBlue(committed.pixelColor(175, 150)),
-           "arrow shaft should reach the release point");
+  QVERIFY2(isAnnotationRed(committed.pixelColor(175, 150)),
+           "arrow shaft should reach the release point in default red");
 }
 
 void UiRenderTest::penFollowsEveryPoint() {
@@ -213,10 +317,10 @@ void UiRenderTest::penFollowsEveryPoint() {
   QVERIFY(!committed.isNull());
   QCOMPARE(committed.size(), QSize(400, 300));
   QVERIFY(committed.save(scratchFile(QStringLiteral("stickysnap-pen.png"))));
-  QVERIFY2(isAnnotationBlue(committed.pixelColor(150, 100)),
-           "pen should pass through every drag point");
-  QVERIFY2(isAnnotationBlue(committed.pixelColor(225, 175)),
-           "pen should reach the release point");
+  QVERIFY2(isAnnotationRed(committed.pixelColor(150, 100)),
+           "pen should pass through every drag point in default red");
+  QVERIFY2(isAnnotationRed(committed.pixelColor(225, 175)),
+           "pen should reach the release point in default red");
 }
 
 void UiRenderTest::highlighterFollowsEveryPoint() {
@@ -225,11 +329,11 @@ void UiRenderTest::highlighterFollowsEveryPoint() {
   QCOMPARE(committed.size(), QSize(400, 300));
   QVERIFY(committed.save(scratchFile(QStringLiteral("stickysnap-highlighter.png"))));
   const QColor color = committed.pixelColor(150, 100);
-  QVERIFY2(color.blue() > 60 && color.red() < 50,
-           "highlighter should pass through every drag point");
+  QVERIFY2(color.red() > 60 && color.blue() < 50,
+           "highlighter should pass through every drag point in default red");
   const QColor end = committed.pixelColor(225, 175);
-  QVERIFY2(end.blue() > 60 && end.red() < 50,
-           "highlighter should reach the release point");
+  QVERIFY2(end.red() > 60 && end.blue() < 50,
+           "highlighter should reach the release point in default red");
 }
 
 void UiRenderTest::mosaicPixelatesAlongStroke() {
@@ -259,7 +363,7 @@ void UiRenderTest::penKeepsLogicalThicknessOnRetina() {
 
   int thickness = 0;
   for (int y = 150; y < 250; ++y) {
-    if (isAnnotationBlue(committed.pixelColor(400, y))) ++thickness;
+    if (isAnnotationRed(committed.pixelColor(400, y))) ++thickness;
   }
   QVERIFY2(thickness >= 7 && thickness <= 9,
            qPrintable(QStringLiteral("4 logical px at 2x should be ~8 image px, "
@@ -307,7 +411,7 @@ void UiRenderTest::previewStaysInsideSelection() {
 
   auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
   QVERIFY(toolbar != nullptr);
-  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(106, 19));
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(119, 19));
   QTest::qWait(5);
 
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(400, 350));
@@ -317,7 +421,7 @@ void UiRenderTest::previewStaysInsideSelection() {
   const QPixmap shot = overlay.grab();
   QVERIFY(!shot.isNull());
   QVERIFY(shot.save(scratchFile(QStringLiteral("stickysnap-preview-clip.png"))));
-  QVERIFY2(!isAnnotationBlue(shot.toImage().pixelColor(600, 250)),
+  QVERIFY2(!isAnnotationRed(shot.toImage().pixelColor(600, 250)),
            "live annotation preview must stay inside the selection");
 
   QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier,
@@ -339,7 +443,7 @@ void UiRenderTest::mosaicPreviewsPixelsWhileDragging() {
 
   auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
   QVERIFY(toolbar != nullptr);
-  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(164, 19));
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(177, 19));
   QTest::qWait(5);
 
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(200, 200));

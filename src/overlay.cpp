@@ -1118,13 +1118,31 @@ void OverlayWindow::ShowToolbar() {
   const SIZE ts = toolbar_->size();
   const int sw = screen_->width();
   const int sh = screen_->height();
-  int tx = sel_.right - ts.cx;
-  if (tx < 0) tx = 0;
-  if (tx + ts.cx > sw) tx = sw - ts.cx;
-  int ty = sel_.bottom + 10;
-  if (ty + ts.cy > sh) ty = sel_.top - ts.cy - 10;
-  if (ty < 0) ty = sel_.bottom - ts.cy - 10;
-  if (ty < 0) ty = 0;
+  constexpr int kGap = 10;
+  constexpr int kMargin = 8;
+  const int max_x = sw > ts.cx + kMargin ? sw - ts.cx - kMargin : 0;
+  const int max_y = sh > ts.cy + kMargin ? sh - ts.cy - kMargin : 0;
+  const int align_right_x = util::Clamp(sel_.right - ts.cx, kMargin, max_x);
+  const int align_bottom_y = util::Clamp(sel_.bottom - ts.cy, kMargin, max_y);
+
+  int tx = align_right_x;
+  int ty = align_bottom_y;
+  if (sel_.bottom + kGap + ts.cy <= sh - kMargin) {
+    tx = align_right_x;
+    ty = sel_.bottom + kGap;
+  } else if (sel_.top - kGap - ts.cy >= kMargin) {
+    tx = align_right_x;
+    ty = sel_.top - kGap - ts.cy;
+  } else if (sel_.left - kGap - ts.cx >= kMargin) {
+    tx = sel_.left - kGap - ts.cx;
+    ty = align_bottom_y;
+  } else if (sel_.right + kGap + ts.cx <= sw - kMargin) {
+    tx = sel_.right + kGap;
+    ty = align_bottom_y;
+  } else {
+    tx = util::Clamp(sel_.right - ts.cx - kMargin, kMargin, max_x);
+    ty = util::Clamp(sel_.bottom - ts.cy - kMargin, kMargin, max_y);
+  }
   toolbar_->ShowAt(b.left + tx, b.top + ty);
 }
 

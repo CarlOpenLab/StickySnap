@@ -38,6 +38,7 @@ class ToolbarWidget : public QWidget {
 
   void deactivateTool();
   void setAccent(const QColor& accent);
+  bool hitsPanel(const QPointF& position) const;
 
  signals:
   void toolChanged(int tool);
@@ -49,6 +50,7 @@ class ToolbarWidget : public QWidget {
   void paintEvent(QPaintEvent* event) override;
   void mousePressEvent(QMouseEvent* event) override;
   void mouseMoveEvent(QMouseEvent* event) override;
+  void mouseReleaseEvent(QMouseEvent* event) override;
   void leaveEvent(QEvent* event) override;
 
  private:
@@ -84,14 +86,22 @@ class ToolbarWidget : public QWidget {
                  const QColor& color) const;
   static Icon iconFor(Kind kind, int id);
 
+  QRectF rowOnePanelRect() const;
+  QRectF rowTwoPanelRect() const;
+  void paintDragGrip(QPainter& painter) const;
+
   QVector<Button> buttons_;
   QVector<QRectF> separators_;
+  QRectF dragGripRect_;
   Mode mode_ = Overlay;
-  qreal rowOneWidth_ = 351.0;  // Overlay 行宽；Pin 模式由 relayout 重算。
+  qreal rowOneWidth_ = 392.0;  // Overlay 行宽；Pin 模式由 relayout 重算。
   int activeTool_ = -1;
-  int colorIndex_ = 4;
+  int colorIndex_ = 0;  // 默认红色 (#E5484D)
   int widthIndex_ = 1;
   int hoveredButton_ = -1;
+  bool dragging_ = false;
+  QPoint dragStartGlobal_;
+  QPoint dragStartPos_;
   QColor accent_ = QColor(QStringLiteral("#2F6FED"));
 };
 

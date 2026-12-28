@@ -1,44 +1,48 @@
 #include "ui/toolbar_widget.h"
 
+#include <QGuiApplication>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QScreen>
 #include <QStringList>
 #include <QToolTip>
+
+#include <algorithm>
 
 #include "core/annotation_style.h"
 
 namespace sticky::ui {
 namespace {
 
-constexpr qreal kPanelWidth = 351.0;
 constexpr qreal kColorPanelWidth = 290.0;
 constexpr qreal kRowHeight = 37.0;
 constexpr qreal kRowGap = 5.0;
 constexpr qreal kRowTwoTop = kRowHeight + kRowGap;
-constexpr qreal kToolbarWidth = kPanelWidth;
 constexpr qreal kToolbarHeight = kRowTwoTop + kRowHeight;
 
 constexpr qreal kBorder = 1.0;
 constexpr qreal kPadding = 4.5;
+constexpr qreal kDragGripWidth = 10.0;
 constexpr qreal kButton = 26.0;
-constexpr qreal kIconSize = 14.0;
+constexpr qreal kIconSize = 16.0;
 constexpr qreal kGap = 3.0;
 constexpr qreal kColorButton = 18.0;
 constexpr qreal kWidthButton = 24.0;
 constexpr qreal kColorDot = 13.0;
 constexpr qreal kSeparatorWidth = 1.0;
 constexpr qreal kSeparatorMargin = 4.0;
-constexpr qreal kSeparatorInset = 2.0;
-constexpr qreal kPanelRadius = 9.0;
-constexpr qreal kButtonRadius = 6.0;
+constexpr qreal kSeparatorInset = 3.0;
+constexpr qreal kPanelRadius = 10.0;
+constexpr qreal kButtonRadius = 6.5;
 
-const QColor kPanelColor(0x16, 0x1A, 0x22);
-const QColor kPanelBorder(255, 255, 255, 23);
-const QColor kSeparatorColor(255, 255, 255, 31);
-const QColor kIconColor(0xC7, 0xCD, 0xD8);
+const QColor kPanelColor(0x16, 0x1A, 0x22, 246);
+const QColor kPanelBorder(255, 255, 255, 36);
+const QColor kSeparatorColor(255, 255, 255, 34);
+const QColor kGripDotColor(255, 255, 255, 86);
+const QColor kIconColor(0xD4, 0xDA, 0xE5);
 const QColor kDotColor(0xE8, 0xEA, 0xED);
-const QColor kHoverColor(255, 255, 255, 16);
+const QColor kHoverColor(255, 255, 255, 26);
 
 }  // namespace
 
@@ -71,9 +75,13 @@ void ToolbarWidget::relayout() {
                                  separatorHeight));
   };
 
+  // 左侧 6 点拖动手柄：全屏或角落截图时可自由拖开工具栏。
+  qreal x = contentLeft;
+  dragGripRect_ = QRectF(x, contentTop, kDragGripWidth, kButton);
+  x += kDragGripWidth + kGap;
+
   const QStringList toolNames = {
       tr("矩形"), tr("椭圆"), tr("箭头"), tr("画笔"), tr("荧光笔"), tr("马赛克")};
-  qreal x = contentLeft;
   for (int i = 0; i < 6; ++i) {
     add(QRectF(x, contentTop, kButton, kButton), Kind::Tool, i,
         toolNames.value(i));
@@ -111,7 +119,7 @@ void ToolbarWidget::relayout() {
   }
 
   rowOneWidth_ = x + kBorder + kPadding;
-  setFixedSize(static_cast<int>(rowOneWidth_),
+  setFixedSize(static_cast<int>(std::max(rowOneWidth_, kColorPanelWidth)),
                static_cast<int>(kToolbarHeight));
 
   const qreal rowTwoContentTop = kRowTwoTop + kBorder + kPadding;
@@ -134,6 +142,20 @@ void ToolbarWidget::relayout() {
     x += kWidthButton;
     if (i < 2) x += kGap;
   }
+}
+
+QRectF ToolbarWidget::rowOnePanelRect() const {
+  return QRectF(0.5, 0.5, rowOneWidth_ - 1.0, kRowHeight - 1.0);
+}
+
+QRectF ToolbarWidget::rowTwoPanelRect() const {
+  return QRectF(0.5, kRowTwoTop + 0.5, kColorPanelWidth - 1.0,
+                kRowHeight - 1.0);
+}
+
+bool ToolbarWidget::hitsPanel(const QPointF& position) const {
+  return rowOnePanelRect().contains(position) ||
+         rowTwoPanelRect().contains(position);
 }
 
 int ToolbarWidget::hitTest(const QPointF& position) const {
@@ -163,6 +185,15 @@ void ToolbarWidget::mousePressEvent(QMouseEvent* event) {
 
   const int index = hitTest(event->position());
   if (index < 0) {
+    if (hitsPanel(event->position())) {
+      dragging_ = true;
+      dragStartGlobal_ = event->globalPosition().toPoint();
+      dragStartPos_ = pos();
+      setCursor(Qt::ClosedHandCursor);
+      event->accept();
+      return;
+    }
+    // 点击两行面板外的透明空隙时透传给底层画布。
     event->ignore();
     return;
   }
@@ -190,6 +221,31 @@ void ToolbarWidget::mousePressEvent(QMouseEvent* event) {
 }
 
 void ToolbarWidget::mouseMoveEvent(QMouseEvent* event) {
+  if (dragging_) {
+    const QPoint delta = event->globalPosition().toPoint() - dragStartGlobal_;
+    QPoint next = dragStartPos_ + delta;
+    constexpr int kMargin = 4;
+    if (!isWindow() && parentWidget()) {
+      const QRect bounds = parentWidget()->rect();
+      const int maxX = std::max(kMargin, bounds.width() - width() - kMargin);
+      const int maxY = std::max(kMargin, bounds.height() - height() - kMargin);
+      next.setX(std::clamp(next.x(), kMargin, maxX));
+      next.setY(std::clamp(next.y(), kMargin, maxY));
+    } else if (QScreen* screen =
+                   QGuiApplication::screenAt(event->globalPosition().toPoint())) {
+      const QRect bounds = screen->availableGeometry();
+      const int minX = bounds.left() + kMargin;
+      const int maxX = std::max(minX, bounds.right() - width() - kMargin);
+      const int minY = bounds.top() + kMargin;
+      const int maxY = std::max(minY, bounds.bottom() - height() - kMargin);
+      next.setX(std::clamp(next.x(), minX, maxX));
+      next.setY(std::clamp(next.y(), minY, maxY));
+    }
+    move(next);
+    event->accept();
+    return;
+  }
+
   const int index = hitTest(event->position());
   if (index != hoveredButton_) {
     hoveredButton_ = index;
@@ -199,6 +255,14 @@ void ToolbarWidget::mouseMoveEvent(QMouseEvent* event) {
     setCursor(Qt::PointingHandCursor);
     QToolTip::showText(event->globalPosition().toPoint(),
                        buttons_.at(index).tooltip, this);
+  } else if (hitsPanel(event->position())) {
+    setCursor(Qt::OpenHandCursor);
+    if (dragGripRect_.contains(event->position())) {
+      QToolTip::showText(event->globalPosition().toPoint(),
+                         tr("拖动移动工具栏"), this);
+    } else {
+      QToolTip::hideText();
+    }
   } else {
     unsetCursor();
     QToolTip::hideText();
@@ -206,12 +270,39 @@ void ToolbarWidget::mouseMoveEvent(QMouseEvent* event) {
   QWidget::mouseMoveEvent(event);
 }
 
+void ToolbarWidget::mouseReleaseEvent(QMouseEvent* event) {
+  if (dragging_ && event->button() == Qt::LeftButton) {
+    dragging_ = false;
+    setCursor(hitsPanel(event->position()) ? Qt::OpenHandCursor
+                                           : Qt::ArrowCursor);
+    event->accept();
+    return;
+  }
+  QWidget::mouseReleaseEvent(event);
+}
+
 void ToolbarWidget::leaveEvent(QEvent* event) {
   hoveredButton_ = -1;
-  unsetCursor();
+  if (!dragging_) unsetCursor();
   QToolTip::hideText();
   update();
   QWidget::leaveEvent(event);
+}
+
+void ToolbarWidget::paintDragGrip(QPainter& painter) const {
+  painter.save();
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(kGripDotColor);
+  const qreal cx = dragGripRect_.center().x();
+  const qreal cy = dragGripRect_.center().y();
+  constexpr qreal dx = 2.0;
+  constexpr qreal dy = 3.8;
+  constexpr qreal r = 1.05;
+  for (int row = -1; row <= 1; ++row) {
+    painter.drawEllipse(QPointF(cx - dx, cy + row * dy), r, r);
+    painter.drawEllipse(QPointF(cx + dx, cy + row * dy), r, r);
+  }
+  painter.restore();
 }
 
 void ToolbarWidget::paintEvent(QPaintEvent*) {
@@ -219,13 +310,14 @@ void ToolbarWidget::paintEvent(QPaintEvent*) {
   painter.setRenderHint(QPainter::Antialiasing, true);
 
   const auto paintPanel = [&painter](const QRectF& panel) {
-    painter.setPen(QPen(kPanelBorder, 1));
+    painter.setPen(QPen(kPanelBorder, 1.0));
     painter.setBrush(kPanelColor);
     painter.drawRoundedRect(panel, kPanelRadius, kPanelRadius);
   };
-  paintPanel(QRectF(0.5, 0.5, rowOneWidth_ - 1.0, kRowHeight - 1.0));
-  paintPanel(QRectF(0.5, kRowTwoTop + 0.5, kColorPanelWidth - 1.0,
-                    kRowHeight - 1.0));
+  paintPanel(rowOnePanelRect());
+  paintPanel(rowTwoPanelRect());
+
+  paintDragGrip(painter);
 
   painter.setPen(Qt::NoPen);
   painter.setBrush(kSeparatorColor);
@@ -333,133 +425,191 @@ void ToolbarWidget::paintIcon(QPainter& painter, const QRectF& rect, Icon icon,
   painter.translate(rect.topLeft());
   painter.scale(rect.width() / 24.0, rect.height() / 24.0);
   painter.setPen(
-      QPen(color, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      QPen(color, 1.85, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   painter.setBrush(Qt::NoBrush);
 
   switch (icon) {
     case Icon::Rect:
-      painter.drawRoundedRect(QRectF(4, 6.5, 16, 11), 1, 1);
+      painter.drawRoundedRect(QRectF(3.5, 5.5, 17.0, 13.0), 2.0, 2.0);
       break;
+
     case Icon::Ellipse:
-      painter.drawEllipse(QPointF(12, 12), 8, 5.5);
+      painter.drawEllipse(QPointF(12.0, 12.0), 8.5, 6.2);
       break;
+
     case Icon::Arrow: {
-      painter.drawLine(QPointF(6, 18), QPointF(18, 6));
-      QPainterPath path;
-      path.moveTo(12.5, 6);
-      path.lineTo(18, 6);
-      path.lineTo(18, 11.5);
-      painter.drawPath(path);
+      painter.drawLine(QPointF(5.5, 18.5), QPointF(18.5, 5.5));
+      QPainterPath head;
+      head.moveTo(11.5, 5.5);
+      head.lineTo(18.5, 5.5);
+      head.lineTo(18.5, 12.5);
+      painter.drawPath(head);
       break;
     }
+
     case Icon::Pen: {
       QPainterPath path;
-      path.moveTo(4, 20);
-      path.lineTo(5.2, 15.4);
-      path.lineTo(16, 4.6);
-      path.quadTo(17.4, 3.2, 18.8, 4.6);
-      path.lineTo(20.4, 6.2);
-      path.quadTo(21.8, 7.6, 20.4, 9.0);
-      path.lineTo(9.6, 19.8);
+      path.moveTo(3.5, 20.5);
+      path.lineTo(5.0, 15.2);
+      path.lineTo(15.6, 4.6);
+      path.quadTo(17.4, 2.8, 19.2, 4.6);
+      path.lineTo(19.4, 4.8);
+      path.quadTo(21.2, 6.6, 19.4, 8.4);
+      path.lineTo(8.8, 19.0);
       path.closeSubpath();
       painter.drawPath(path);
-      painter.drawLine(QPointF(13.5, 6.5), QPointF(17.5, 10.5));
+      painter.drawLine(QPointF(13.8, 6.4), QPointF(17.6, 10.2));
       break;
     }
+
     case Icon::Highlighter: {
-      painter.drawLine(QPointF(4, 20), QPointF(11, 20));
-      QPainterPath path;
-      path.moveTo(8, 16);
-      path.lineTo(15.5, 5);
-      path.lineTo(18.9, 7.3);
-      path.lineTo(11.4, 18);
-      path.lineTo(6.8, 18.9);
-      path.closeSubpath();
-      painter.drawPath(path);
+      // 底部荧光笔迹提示线（半透明宽笔）+ 斜切宽头马克笔机身
+      QColor glow = color;
+      glow.setAlpha(115);
+      painter.save();
+      painter.setPen(
+          QPen(glow, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      painter.drawLine(QPointF(3.8, 20.0), QPointF(12.2, 20.0));
+      painter.restore();
+
+      QPainterPath body;
+      body.moveTo(7.4, 14.8);
+      body.lineTo(14.8, 4.4);
+      body.lineTo(19.6, 7.8);
+      body.lineTo(12.2, 18.2);
+      body.lineTo(6.4, 19.2);
+      body.closeSubpath();
+      painter.drawPath(body);
+      painter.drawLine(QPointF(12.4, 7.8), QPointF(17.2, 11.2));
       break;
     }
-    case Icon::Mosaic:
-      painter.drawRect(QRectF(4, 4, 7, 7));
-      painter.drawRect(QRectF(13, 4, 7, 7));
-      painter.drawRect(QRectF(4, 13, 7, 7));
-      painter.drawRect(QRectF(13, 13, 7, 7));
+
+    case Icon::Mosaic: {
+      // 3×3 棋盘格马赛克（实心与半透明交替，小尺寸下辨识度远高于空心四宫格）
+      painter.setPen(Qt::NoPen);
+      QColor faint = color;
+      faint.setAlpha(85);
+      constexpr qreal kCoords[3] = {4.0, 9.6, 15.2};
+      constexpr qreal kCell = 4.6;
+      for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+          painter.setBrush(((row + col) % 2 == 0) ? color : faint);
+          painter.drawRoundedRect(
+              QRectF(kCoords[col], kCoords[row], kCell, kCell), 1.0, 1.0);
+        }
+      }
       break;
+    }
+
     case Icon::Undo: {
       QPainterPath arrow;
-      arrow.moveTo(7.5, 5);
-      arrow.lineTo(3.5, 8.5);
-      arrow.lineTo(7.5, 12);
+      arrow.moveTo(8.5, 4.5);
+      arrow.lineTo(4.0, 9.0);
+      arrow.lineTo(8.5, 13.5);
       painter.drawPath(arrow);
 
       QPainterPath arc;
-      arc.moveTo(4, 8.5);
-      arc.lineTo(15, 8.5);
-      arc.arcTo(QRectF(9.5, 8.5, 11, 11), 90, -180);
-      arc.lineTo(8, 19.5);
+      arc.moveTo(4.5, 9.0);
+      arc.lineTo(14.5, 9.0);
+      arc.arcTo(QRectF(9.5, 9.0, 10.0, 10.0), 90, -180);
+      arc.lineTo(10.5, 19.0);
       painter.drawPath(arc);
       break;
     }
+
     case Icon::Pin: {
-      QPainterPath path;
-      path.moveTo(9.5, 3.5);
-      path.lineTo(14.5, 3.5);
-      path.lineTo(13.8, 7.7);
-      path.lineTo(16.5, 11);
-      path.lineTo(7.5, 11);
-      path.lineTo(10.2, 7.7);
-      path.closeSubpath();
-      painter.drawPath(path);
-      painter.drawLine(QPointF(12, 11), QPointF(12, 20));
+      // 45° 倾斜图钉（居中对称），现代清晰
+      QPainterPath head;
+      head.moveTo(12.8, 5.8);
+      head.lineTo(18.2, 11.2);
+      head.lineTo(14.1, 13.4);
+      head.lineTo(13.9, 17.4);
+      head.lineTo(6.6, 10.1);
+      head.lineTo(10.6, 9.9);
+      head.closeSubpath();
+      painter.drawPath(head);
+      painter.drawLine(QPointF(10.2, 13.8), QPointF(5.2, 18.8));
       break;
     }
+
     case Icon::Copy: {
-      painter.drawRoundedRect(QRectF(9, 9, 11, 11), 2, 2);
-      QPainterPath path;
-      path.moveTo(5, 15);
-      path.lineTo(5, 5);
-      path.quadTo(5, 3, 7, 3);
-      path.lineTo(17, 3);
-      painter.drawPath(path);
+      painter.drawRoundedRect(QRectF(8.5, 8.5, 11.5, 11.5), 2.2, 2.2);
+      QPainterPath back;
+      back.moveTo(5.5, 15.5);
+      back.lineTo(5.5, 6.2);
+      back.quadTo(5.5, 4.0, 7.7, 4.0);
+      back.lineTo(15.5, 4.0);
+      painter.drawPath(back);
       break;
     }
-    case Icon::Text:
-      // OCR：三行文字横线
-      painter.drawLine(QPointF(5, 7), QPointF(19, 7));
-      painter.drawLine(QPointF(5, 12), QPointF(19, 12));
-      painter.drawLine(QPointF(5, 17), QPointF(14, 17));
+
+    case Icon::Text: {
+      // OCR：四角取景框 + 文字行（Lucide scan-text 风格）
+      QPainterPath corners;
+      corners.moveTo(3.5, 7.5);
+      corners.lineTo(3.5, 5.5);
+      corners.quadTo(3.5, 3.5, 5.5, 3.5);
+      corners.lineTo(7.5, 3.5);
+
+      corners.moveTo(16.5, 3.5);
+      corners.lineTo(18.5, 3.5);
+      corners.quadTo(20.5, 3.5, 20.5, 5.5);
+      corners.lineTo(20.5, 7.5);
+
+      corners.moveTo(20.5, 16.5);
+      corners.lineTo(20.5, 18.5);
+      corners.quadTo(20.5, 20.5, 18.5, 20.5);
+      corners.lineTo(16.5, 20.5);
+
+      corners.moveTo(7.5, 20.5);
+      corners.lineTo(5.5, 20.5);
+      corners.quadTo(3.5, 20.5, 3.5, 18.5);
+      corners.lineTo(3.5, 16.5);
+      painter.drawPath(corners);
+
+      painter.drawLine(QPointF(7.5, 8.8), QPointF(16.5, 8.8));
+      painter.drawLine(QPointF(7.5, 12.0), QPointF(16.5, 12.0));
+      painter.drawLine(QPointF(7.5, 15.2), QPointF(13.0, 15.2));
       break;
+    }
+
     case Icon::Save: {
       QPainterPath outline;
-      outline.moveTo(5, 4);
-      outline.lineTo(16, 4);
-      outline.lineTo(19, 7);
-      outline.lineTo(19, 20);
-      outline.lineTo(5, 20);
-      outline.closeSubpath();
+      outline.moveTo(6.2, 4.2);
+      outline.lineTo(15.6, 4.2);
+      outline.lineTo(19.8, 8.4);
+      outline.lineTo(19.8, 17.8);
+      outline.quadTo(19.8, 19.8, 17.8, 19.8);
+      outline.lineTo(6.2, 19.8);
+      outline.quadTo(4.2, 19.8, 4.2, 17.8);
+      outline.lineTo(4.2, 6.2);
+      outline.quadTo(4.2, 4.2, 6.2, 4.2);
       painter.drawPath(outline);
 
-      QPainterPath top;
-      top.moveTo(8, 4);
-      top.lineTo(8, 9);
-      top.lineTo(15, 9);
-      top.lineTo(15, 4);
-      painter.drawPath(top);
+      QPainterPath shutter;
+      shutter.moveTo(8.2, 4.2);
+      shutter.lineTo(8.2, 8.5);
+      shutter.lineTo(14.5, 8.5);
+      shutter.lineTo(14.5, 4.2);
+      painter.drawPath(shutter);
 
-      QPainterPath bottom;
-      bottom.moveTo(8, 20);
-      bottom.lineTo(8, 14);
-      bottom.lineTo(16, 14);
-      bottom.lineTo(16, 20);
-      painter.drawPath(bottom);
+      QPainterPath label;
+      label.moveTo(7.5, 19.8);
+      label.lineTo(7.5, 13.6);
+      label.lineTo(16.5, 13.6);
+      label.lineTo(16.5, 19.8);
+      painter.drawPath(label);
       break;
     }
+
     case Icon::Cancel:
-      painter.drawLine(QPointF(6, 6), QPointF(18, 18));
-      painter.drawLine(QPointF(18, 6), QPointF(6, 18));
+      painter.drawLine(QPointF(6.5, 6.5), QPointF(17.5, 17.5));
+      painter.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));
       break;
+
     case Icon::Check:
-      painter.drawLine(QPointF(5, 12.5), QPointF(10, 17.5));
-      painter.drawLine(QPointF(10, 17.5), QPointF(19, 7));
+      painter.drawLine(QPointF(5.0, 12.5), QPointF(9.5, 17.0));
+      painter.drawLine(QPointF(9.5, 17.0), QPointF(19.0, 7.5));
       break;
   }
 

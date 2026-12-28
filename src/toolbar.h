@@ -46,7 +46,7 @@ constexpr int kDotDiam[kWidthCount] = {4, 7, 10};  // 粗细档圆点直径（.w
 // 状态（当前工具/颜色/粗细/主题色）存在 ToolbarState 里，由 OverlayWindow 持有
 struct ToolbarState {
   int active_tool = -1;  // -1 = 未选工具
-  int color = 4;         // 默认选中蓝（落地页 .cdot.on）
+  int color = 0;         // 默认选中红（#E5484D）
   int width = 1;         // 默认 8px 档（落地页 .wdot.on）
   COLORREF accent = RGB(0x2F, 0x6F, 0xED);   // 激活底色（品牌蓝）
   COLORREF accent_dark = RGB(0x1D, 0x4E, 0xD8);

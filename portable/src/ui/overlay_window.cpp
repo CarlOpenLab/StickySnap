@@ -222,8 +222,12 @@ void OverlayWindow::paintEvent(QPaintEvent*) {
   }
 
   const bool overToolbar =
-      toolbar_->isVisible() && toolbar_->geometry().contains(cursor_);
-  if (cursorValid_ && !overToolbar) drawMagnifier(painter);
+      toolbar_->isVisible() &&
+      toolbar_->hitsPanel(QPointF(cursor_ - toolbar_->pos()));
+  const bool annotating =
+      selection_.hasSelection() &&
+      (toolbar_->activeTool() >= 0 || drawing_);
+  if (cursorValid_ && !overToolbar && !annotating) drawMagnifier(painter);
   if (!selection_.hasSelection() && !pressing_) drawHint(painter);
 }
 
@@ -330,8 +334,20 @@ void OverlayWindow::drawSelectionLabel(QPainter& painter) {
                            .arg(qRound(sel.width() * dpr))
                            .arg(qRound(sel.height() * dpr));
 
-  QPoint topLeft(sel.left(), sel.top() - 26);
-  if (topLeft.y() < 4) topLeft = QPoint(sel.left() + 4, sel.top() + 4);
+  QFont font = painter.font();
+  font.setPointSize(11);
+  font.setBold(true);
+  const QFontMetrics metrics(font);
+  const QSize boxSize(metrics.horizontalAdvance(text) + 14,
+                      metrics.height() + 8);
+
+  QPoint topLeft(sel.left(), sel.top() - boxSize.height() - 4);
+  const QRect aboveRect(topLeft, boxSize);
+  const bool hitsToolbar =
+      toolbar_->isVisible() && toolbar_->geometry().intersects(aboveRect);
+  if (topLeft.y() < 4 || hitsToolbar) {
+    topLeft = QPoint(sel.left() + 6, sel.top() + 6);
+  }
   drawLabel(painter, topLeft, text, QColor(0, 0, 0, 190), Qt::white, 11);
 }
 
@@ -404,6 +420,10 @@ void OverlayWindow::mousePressEvent(QMouseEvent* event) {
     const bool inside = selection_.rect().contains(event->pos());
     if (inside && toolbar_->activeTool() >= 0) {
       drawing_ = true;
+      if (toolbar_->isVisible()) {
+        toolbarHiddenForDrawing_ = true;
+        toolbar_->hide();
+      }
       const QPoint imagePoint =
           toImagePoint(event->pos()) - selectionImageRect().topLeft();
       preview_ = makeShape(
@@ -544,6 +564,11 @@ void OverlayWindow::mouseReleaseEvent(QMouseEvent* event) {
     preview_ = {};
     mosaicPreviewCache_ = QImage();
     mosaicPreviewDirty_ = true;
+    if (toolbarHiddenForDrawing_) {
+      toolbarHiddenForDrawing_ = false;
+      toolbar_->show();
+      toolbar_->raise();
+    }
     update();
     event->accept();
     return;
@@ -668,17 +693,42 @@ void OverlayWindow::showToolbar() {
   const QRect sel = selection_.rect();
   const int toolbarWidth = toolbar_->width();
   const int toolbarHeight = toolbar_->height();
+  constexpr int kGap = 8;
+  constexpr int kMargin = 8;
 
-  int x = sel.right() + 8;
-  if (x + toolbarWidth > width()) x = sel.left() - toolbarWidth - 8;
-  if (x < 8) x = std::clamp(sel.right() - toolbarWidth, 8,
-                            std::max(8, width() - toolbarWidth - 8));
+  const int maxX = std::max(kMargin, width() - toolbarWidth - kMargin);
+  const int maxY = std::max(kMargin, height() - toolbarHeight - kMargin);
+  const int alignRightX =
+      std::clamp(sel.right() - toolbarWidth + 1, kMargin, maxX);
+  const int alignBottomY =
+      std::clamp(sel.bottom() - toolbarHeight + 1, kMargin, maxY);
 
-  int y = sel.bottom() + 8;
-  if (y + toolbarHeight > height()) y = sel.top() - toolbarHeight - 8;
-  if (y < 8) y = std::clamp(sel.bottom() - toolbarHeight, 8,
-                            std::max(8, height() - toolbarHeight - 8));
+  int x = alignRightX;
+  int y = alignBottomY;
 
+  if (sel.bottom() + kGap + toolbarHeight <= height() - kMargin) {
+    // 首选：选区正下方（右对齐），不遮挡选区。
+    x = alignRightX;
+    y = sel.bottom() + kGap;
+  } else if (sel.top() - kGap - toolbarHeight >= kMargin) {
+    // 次选：选区正上方（右下角贴边截图时避免遮挡选区）。
+    x = alignRightX;
+    y = sel.top() - kGap - toolbarHeight;
+  } else if (sel.left() - kGap - toolbarWidth >= kMargin) {
+    // 第三：选区左侧（贴右边且几乎顶天立地时）。
+    x = sel.left() - kGap - toolbarWidth;
+    y = alignBottomY;
+  } else if (sel.right() + kGap + toolbarWidth <= width() - kMargin) {
+    // 第四：选区右侧（贴左边且几乎顶天立地时）。
+    x = sel.right() + kGap;
+    y = alignBottomY;
+  } else {
+    // 兜底（全屏/近全屏选区）：贴右下角内侧，可拖动工具栏且绘制时自动隐藏。
+    x = std::clamp(sel.right() - toolbarWidth - kMargin, kMargin, maxX);
+    y = std::clamp(sel.bottom() - toolbarHeight - kMargin, kMargin, maxY);
+  }
+
+  toolbarHiddenForDrawing_ = false;
   toolbar_->move(x, y);
   toolbar_->show();
   toolbar_->raise();
@@ -686,6 +736,7 @@ void OverlayWindow::showToolbar() {
 
 void OverlayWindow::hideToolbar() {
   if (!toolbar_) return;
+  toolbarHiddenForDrawing_ = false;
   toolbar_->deactivateTool();
   toolbar_->hide();
 }
