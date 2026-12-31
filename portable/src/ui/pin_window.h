@@ -13,6 +13,7 @@
 #include "core/session_store.h"
 
 class QEnterEvent;
+class QMovie;
 
 namespace sticky::ui {
 
@@ -52,7 +53,7 @@ class PinWindow : public QWidget {
   // 贴图标注：恢复会话时从侧车 JSON 载入已有形状；文件不存在时为空。
   bool loadAnnotations();
   // 复制/另存为导出的成品图（原图 + 标注扁平化）。
-  QImage exportImage() const { return displayImage_.isNull() ? image_ : displayImage_; }
+  QImage exportImage() const;
 
   // 托盘消息回调（由 AppController 注入）；OCR 等操作用它反馈结果。
   void setNotify(std::function<void(const QString&)> notify);
@@ -75,6 +76,8 @@ class PinWindow : public QWidget {
   void contextMenuEvent(QContextMenuEvent* event) override;
   void closeEvent(QCloseEvent* event) override;
   void showEvent(QShowEvent* event) override;
+  void hideEvent(QHideEvent* event) override;
+  bool event(QEvent* event) override;
 
  private:
   void applyZoom(bool notify);
@@ -86,6 +89,7 @@ class PinWindow : public QWidget {
   void setupAnimatedContent();
   void setupTextContent();
   void setupColorContent();
+  void updateDensity();
   void setEditMode(bool enabled);
   void refreshDisplayImage();
   QString annotationsPath() const;
@@ -95,6 +99,7 @@ class PinWindow : public QWidget {
 
   QImage image_;  // 原图（base），标注扁平化的底图，从不修改
   QString imagePath_;
+  QMovie* movie_ = nullptr;  // Animated 贴图的播放器（其它类型为 nullptr）
   sticky::core::PinKind kind_ = sticky::core::PinKind::Image;
   qreal dpr_ = 1.0;
   QSizeF logicalSize_;

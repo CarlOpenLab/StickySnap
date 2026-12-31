@@ -3,17 +3,23 @@
 #include <QByteArray>
 #include <QColor>
 #include <QImage>
+#include <QHash>
+#include <QSet>
 #include <QObject>
 #include <QPoint>
 #include <QStringList>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVector>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
 #include "ui/pin_window.h"
 
 class QJsonObject;
+class QScreen;
 
 namespace sticky::ui {
 
@@ -38,6 +44,9 @@ class PinManager : public QObject {
   void closePin(PinWindow* pin);
   void closeAll();
   void saveNow();
+  void shutdown();
+  QStringList unusedImagePaths() const;
+  int cleanupImages(const QStringList& paths);
 
   // Capture overlay: pins stay visible above the frozen image but ignore input.
   void setOverlayActive(bool active);
@@ -62,17 +71,35 @@ class PinManager : public QObject {
   void persistFailed();
 
  private:
+  bool eventFilter(QObject* watched, QEvent* event) override;
   bool atCapacity();
   static bool writeBytes(const QString& path, const QByteArray& bytes);
   static bool writeJson(const QString& path, const QJsonObject& object);
   void addPinWindow(PinWindow* pin);
   void markDirty();
-  QRect virtualDesktop() const;
-  QPoint clampPosition(const QPoint& position) const;
+  void persistImage(const QImage& image, const QString& path);
+  void collectWrites();
+  void writeIndex();
+  void watchScreen(QScreen* screen);
+  void repositionPins();
+  qreal screenDpr(const QPoint& globalPosition) const;
+  QPoint clampPosition(const QPoint& position, const QSize& size = QSize(40, 40)) const;
   QString newImagePath(const QString& suffix) const;
 
   QVector<PinWindow*> pins_;
   QTimer saveTimer_;
+  struct PendingWrite {
+    qint64 bytes = 0;
+    std::atomic<int> status{0};
+  };
+  QHash<QString, std::shared_ptr<PendingWrite>> pendingWrites_;
+  QSet<QString> failedImages_;
+  QThreadPool writerPool_;
+  qint64 pendingBytes_ = 0;
+  bool sessionActive_ = false;
+  bool dirty_ = false;
+  bool saveRequested_ = false;
+  bool shuttingDown_ = false;
   bool overlayActive_ = false;
   std::function<void(const QString&)> notifySink_;
 };

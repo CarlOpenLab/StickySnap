@@ -10,6 +10,9 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHideEvent>
+#include <QSaveFile>
+#include <QWindow>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -56,14 +59,16 @@ void loadPinAppearanceOnce() {
 
 QJsonObject readSidecar(const QString& path) {
   QFile file(path);
-  if (!file.open(QIODevice::ReadOnly)) return {};
+  if (!file.open(QIODevice::ReadOnly) || file.size() > core::kMaxImageFileBytes) return {};
   return QJsonDocument::fromJson(file.readAll()).object();
 }
 
 bool writeSidecar(const QString& path, const QJsonObject& object) {
-  QFile file(path);
+  QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) return false;
-  return file.write(QJsonDocument(object).toJson(QJsonDocument::Compact)) > 0;
+  const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+  if (file.write(bytes) != bytes.size()) { file.cancelWriting(); return false; }
+  return file.commit();
 }
 
 }  // namespace
@@ -113,28 +118,24 @@ PinWindow::PinWindow(QImage image, QString imagePath,
 }
 
 void PinWindow::setupAnimatedContent() {
-  // 原始动画文件按原样保存（保真），播放时逐帧绘制。
   auto* movie = new QMovie(imagePath_, QByteArray(), this);
-  if (!movie->isValid()) {
-    // 动画解码失败：退化为静态占位图，避免窗口尺寸为 0。
-    image_ = QImage(160, 120, QImage::Format_ARGB32_Premultiplied);
-    image_.fill(QColor(0x16, 0x1A, 0x22));
-    image_.setDevicePixelRatio(dpr_);
-    logicalSize_ = QSizeF(image_.width() / dpr_, image_.height() / dpr_);
-    movie->deleteLater();
+  if (!movie->isValid() || !movie->jumpToFrame(0) || movie->currentImage().isNull()) {
+    delete movie;
+    image_ = QImage();
     return;
   }
-  movie->jumpToFrame(0);
-  const QImage frame = movie->currentImage();
-  image_ = frame.isNull() ? image_ : frame;
+  image_ = movie->currentImage();
+  image_.setDevicePixelRatio(dpr_);
   logicalSize_ = QSizeF(image_.width() / dpr_, image_.height() / dpr_);
+  movie_ = movie;
   connect(movie, &QMovie::frameChanged, this, [this] { update(); });
-  movie->start();
 }
 
 void PinWindow::setupTextContent() {
   const QJsonObject sidecar = readSidecar(imagePath_);
+  if (!sidecar.value(QLatin1String("text")).isString()) { image_ = QImage(); return; }
   const QString text = sidecar.value(QLatin1String("text")).toString();
+  if (text.size() > core::kMaxTextChars) { image_ = QImage(); return; }
   const QColor color(sidecar.value(QLatin1String("color"))
                          .toString(QLatin1String("#161A22")));
   const int fontSize = sidecar.value(QLatin1String("fontSize"))
@@ -142,7 +143,7 @@ void PinWindow::setupTextContent() {
 
   QTextDocument document;
   QFont font = QApplication::font();
-  font.setPointSize(qMax(8, fontSize));
+  font.setPointSize(qBound(8, fontSize, 128));
   document.setDefaultFont(font);
   // QTextDocument 没有默认文字颜色 API，用 HTML 包一层（文本需转义）。
   const QColor resolved = color.isValid() ? color : QColor(0x16, 0x1A, 0x22);
@@ -151,27 +152,36 @@ void PinWindow::setupTextContent() {
                               .replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
   document.setHtml(QStringLiteral("<span style=\"color: %1\">%2</span>")
                        .arg(resolved.name(QColor::HexRgb), escaped));
-  document.setTextWidth(kTextPinMaxWidth * 2);
+  document.setTextWidth(kTextPinMaxWidth);
   // idealWidth 是实际内容宽（长行在 540 逻辑宽处折行）。
   const QSize contentSize(qRound(document.idealWidth()),
                           qRound(document.size().height()));
-  image_ = QImage(contentSize, QImage::Format_ARGB32_Premultiplied);
+  const QSize pixelSize(qRound(contentSize.width() * dpr_),
+                        qRound(contentSize.height() * dpr_));
+  if (static_cast<qint64>(pixelSize.width()) * pixelSize.height() > core::kMaxImagePixels) {
+    image_ = QImage();
+    return;
+  }
+  image_ = QImage(pixelSize.width(), pixelSize.height(),
+                  QImage::Format_ARGB32_Premultiplied);
+  image_.setDevicePixelRatio(dpr_);
   image_.fill(Qt::transparent);
   QPainter painter(&image_);
   document.drawContents(&painter);
   painter.end();
-  image_.setDevicePixelRatio(dpr_);
-  logicalSize_ = QSizeF(image_.width() / dpr_, image_.height() / dpr_);
+  logicalSize_ = QSizeF(contentSize);
 }
 
 void PinWindow::setupColorContent() {
   const QJsonObject sidecar = readSidecar(imagePath_);
-  const QColor color(sidecar.value(QLatin1String("color"))
-                         .toString(QLatin1String("#2F6FED")));
-  const int size = qMax(32, sidecar.value(QLatin1String("size"))
-                                  .toInt(kColorPinDefaultSize));
+  const QColor color(sidecar.value(QLatin1String("color")).toString());
+  if (!color.isValid()) { image_ = QImage(); return; }
+  const int size = qBound(32, sidecar.value(QLatin1String("size"))
+                                  .toInt(kColorPinDefaultSize), 2048);
 
-  image_ = QImage(size, size, QImage::Format_ARGB32_Premultiplied);
+  image_ = QImage(qRound(size * dpr_), qRound(size * dpr_),
+                  QImage::Format_ARGB32_Premultiplied);
+  image_.setDevicePixelRatio(dpr_);
   image_.fill(Qt::transparent);
   QPainter painter(&image_);
   painter.setRenderHint(QPainter::Antialiasing, true);
@@ -186,8 +196,7 @@ void PinWindow::setupColorContent() {
   painter.drawText(QRectF(0, 0, size, size), Qt::AlignCenter,
                    swatch.name(QColor::HexRgb).toUpper().mid(1));
   painter.end();
-  image_.setDevicePixelRatio(dpr_);
-  logicalSize_ = QSizeF(image_.width() / dpr_, image_.height() / dpr_);
+  logicalSize_ = QSizeF(size, size);
 }
 
 void PinWindow::applyZoom(bool notify) {
@@ -234,7 +243,7 @@ void PinWindow::setNotify(std::function<void(const QString&)> notify) {
 bool PinWindow::loadAnnotations() {
   QFile file(annotationsPath());
   if (!file.exists()) return false;
-  if (!file.open(QIODevice::ReadOnly)) return false;
+  if (!file.open(QIODevice::ReadOnly) || file.size() > core::kMaxImageFileBytes) return false;
   core::AnnotationModel loaded;
   if (!core::annotationFromJson(
           QJsonDocument::fromJson(file.readAll()), &loaded)) {
@@ -258,12 +267,10 @@ void PinWindow::refreshDisplayImage() {
 }
 
 void PinWindow::saveAnnotations() {
-  if (annotations_.empty()) {
-    QFile::remove(annotationsPath());
-    return;
+  if (!writeSidecar(annotationsPath(),
+                    core::annotationToJson(annotations_).object()) && notify_) {
+    notify_(tr("标注保存失败。"));
   }
-  writeSidecar(annotationsPath(),
-               core::annotationToJson(annotations_).object());
 }
 
 void PinWindow::positionToolbar() {
@@ -368,34 +375,72 @@ core::PinSession PinWindow::session() const {
   return state;
 }
 
+QImage PinWindow::exportImage() const {
+  if (movie_) {
+    QImage frame = movie_->currentImage();
+    frame.setDevicePixelRatio(dpr_);
+    return frame;
+  }
+  return displayImage_.isNull() ? image_ : displayImage_;
+}
+
+void PinWindow::updateDensity() {
+  if (kind_ != core::PinKind::Text && kind_ != core::PinKind::Color) return;
+  const qreal density = windowHandle() ? windowHandle()->devicePixelRatio() : dpr_;
+  if (qFuzzyCompare(density, dpr_)) return;
+  dpr_ = density;
+  if (kind_ == core::PinKind::Text) setupTextContent();
+  else setupColorContent();
+  applyZoom(false);
+  refreshDisplayImage();
+  emit changed();
+}
+
+bool PinWindow::event(QEvent* event) {
+  const bool result = QWidget::event(event);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+  if (event->type() == QEvent::DevicePixelRatioChange) updateDensity();
+#endif
+  return result;
+}
+
 void PinWindow::showEvent(QShowEvent* event) {
   QWidget::showEvent(event);
-  if (nativeConfigured_) return;
-  nativeConfigured_ = true;
-  platform::configurePinWindow(this);
-  platform::setClickThrough(this, passThrough_);
+  if (!nativeConfigured_) {
+    nativeConfigured_ = true;
+    platform::configurePinWindow(this);
+    platform::setClickThrough(this, overlayMode_ || passThrough_);
+    if (windowHandle()) connect(windowHandle(), &QWindow::screenChanged,
+                               this, &PinWindow::updateDensity);
+  }
+  updateDensity();
+  if (movie_) {
+    if (movie_->state() == QMovie::Paused) movie_->setPaused(false);
+    else if (movie_->state() == QMovie::NotRunning) movie_->start();
+  }
+}
+
+void PinWindow::hideEvent(QHideEvent* event) {
+  if (movie_ && movie_->state() == QMovie::Running) movie_->setPaused(true);
+  QWidget::hideEvent(event);
 }
 
 void PinWindow::paintEvent(QPaintEvent*) {
   QPainter painter(this);
+  // Smoothing only costs anything when the blit is not already 1:1 in device
+  // pixels: zoom 1.0 on the screen the capture came from.
   const bool exactPixelScale =
       qFuzzyCompare(zoom_, 1.0) &&
       qFuzzyCompare(dpr_, devicePixelRatioF());
   painter.setRenderHint(QPainter::SmoothPixmapTransform, !exactPixelScale);
-  const QRectF target(0, 0, width(), height());
 
-  if (kind_ == core::PinKind::Animated) {
-    QMovie* movie = findChild<QMovie*>();
-    const QImage frame = (movie && movie->isValid()) ? movie->currentImage()
-                                                     : image_;
-    if (frame.isNull()) {
-      painter.drawImage(target, image_);
-    } else {
-      painter.drawImage(target, frame);
-    }
-  } else {
-    painter.drawImage(target, exportImage());
-  }
+  // Content is laid out in logical points (image pixels / dpr) times zoom.
+  // The unrounded logical size keeps zoom 1.0 an exact 1:1 blit even when
+  // the window itself had to be rounded up to whole device pixels.
+  const QRectF target(QPointF(0, 0), QSizeF(logicalSize_.width() * zoom_,
+                                            logicalSize_.height() * zoom_));
+
+  painter.drawImage(target, exportImage());
 
   // 正在绘制中的笔迹：与 overlay 一致的实时预览。
   if (drawing_ && !liveShape_.points.isEmpty()) {
@@ -489,7 +534,7 @@ void PinWindow::mouseMoveEvent(QMouseEvent* event) {
       case core::ShapeType::Pen:
       case core::ShapeType::Marker:
       case core::ShapeType::Mosaic:
-        liveShape_.points.push_back(imagePoint);
+        if (liveShape_.points.last() != imagePoint) liveShape_.points.push_back(imagePoint);
         break;
     }
     update();
@@ -508,6 +553,7 @@ void PinWindow::mouseMoveEvent(QMouseEvent* event) {
 
 void PinWindow::mouseReleaseEvent(QMouseEvent* event) {
   if (drawing_ && event->button() == Qt::LeftButton) {
+    mouseMoveEvent(event);
     drawing_ = false;
     annotations_.addShape(liveShape_);
     refreshDisplayImage();
@@ -516,6 +562,7 @@ void PinWindow::mouseReleaseEvent(QMouseEvent* event) {
     return;
   }
   if (dragging_ && event->button() == Qt::LeftButton) {
+    mouseMoveEvent(event);
     dragging_ = false;
     emit changed();
     event->accept();
@@ -622,6 +669,7 @@ void PinWindow::contextMenuEvent(QContextMenuEvent* event) {
   closeAction->setShortcut(QKeySequence(Qt::Key_Backspace));
 
   QAction* chosen = menu.exec(event->globalPos());
+  if (!chosen) return;
   if (chosen == pass) {
     setPassThrough(!passThrough_);
     emit changed();
@@ -629,15 +677,21 @@ void PinWindow::contextMenuEvent(QContextMenuEvent* event) {
     setEditMode(true);
   } else if (chosen == editContent) {
     const QJsonObject sidecar = readSidecar(imagePath_);
+    bool accepted = false;
     const QString text = QInputDialog::getMultiLineText(
         this, QObject::tr("编辑文本"), QObject::tr("文本内容："),
-        sidecar.value(QLatin1String("text")).toString());
-    if (text.isEmpty() && sidecar.value(QLatin1String("text")).toString().isEmpty()) {
+        sidecar.value(QLatin1String("text")).toString(), &accepted);
+    if (!accepted) return;
+    if (text.size() > core::kMaxTextChars) {
+      if (notify_) notify_(tr("文本过长。"));
       return;
     }
     QJsonObject updated = sidecar;
     updated.insert(QLatin1String("text"), text);
-    writeSidecar(imagePath_, updated);
+    if (!writeSidecar(imagePath_, updated)) {
+      if (notify_) notify_(tr("贴图内容保存失败。"));
+      return;
+    }
     setupTextContent();
     applyZoom(false);
     refreshDisplayImage();
@@ -649,7 +703,10 @@ void PinWindow::contextMenuEvent(QContextMenuEvent* event) {
     if (!picked.isValid()) return;
     QJsonObject updated = sidecar;
     updated.insert(QLatin1String("color"), picked.name(QColor::HexRgb));
-    writeSidecar(imagePath_, updated);
+    if (!writeSidecar(imagePath_, updated)) {
+      if (notify_) notify_(tr("贴图内容保存失败。"));
+      return;
+    }
     setupColorContent();
     applyZoom(false);
     refreshDisplayImage();

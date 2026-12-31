@@ -180,7 +180,22 @@ QVector<PinSession> SessionStore::load(QString* error) const {
     return {};
   }
 
-  return deserialize(QString::fromUtf8(file.readAll()));
+  const QString text = QString::fromUtf8(file.readAll());
+  if (file.error() != QFileDevice::NoError) {
+    if (error) *error = file.errorString();
+    return {};
+  }
+  const auto pins = deserialize(text);
+  if (error) {
+    qsizetype rows = 0;
+    for (QString line : text.split(QLatin1Char('\n'))) {
+      if (line.startsWith(QChar(0xFEFF))) line.remove(0, 1);
+      line = line.trimmed();
+      if (!line.isEmpty() && !line.startsWith(QLatin1Char('#'))) ++rows;
+    }
+    *error = rows == pins.size() ? QString() : QStringLiteral("session index contains invalid entries");
+  }
+  return pins;
 }
 
 }  // namespace sticky::core

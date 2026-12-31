@@ -11,6 +11,9 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QImageReader>
+
+#include "core/constants.h"
 #include <QLockFile>
 #include <QMenu>
 #include <QMessageBox>
@@ -32,7 +35,7 @@ namespace sticky::ui {
 AppController::AppController(QObject* parent) : QObject(parent) {}
 
 AppController::~AppController() {
-  pins_.closeAll();
+  pins_.shutdown();
   if (tray_) {
     tray_->hide();
     tray_->setContextMenu(nullptr);
@@ -62,7 +65,8 @@ bool AppController::start() {
 
   // The config file is authoritative at startup, like the Windows native
   // build; system-side login-item changes get overwritten on next launch.
-  if (!platform::setAutostart(settings_.autostart)) {
+  if (!qEnvironmentVariableIsSet("STICKYSNAP_TEST_DATA_DIR") &&
+      !platform::setAutostart(settings_.autostart)) {
     showMessage(tr("开机自启设置失败。"));
   }
   return true;
@@ -139,6 +143,16 @@ void AppController::setupTray() {
   trayMenu_->addSeparator();
   QAction* settings = trayMenu_->addAction(tr("设置…"));
   QAction* openConfig = trayMenu_->addAction(tr("打开配置文件(C)"));
+  QAction* cleanup = trayMenu_->addAction(tr("清理未引用的图片…"));
+  connect(cleanup, &QAction::triggered, this, [this] {
+    const QStringList paths = pins_.unusedImagePaths();
+    if (paths.isEmpty()) { showMessage(tr("没有可清理的图片。")); return; }
+    if (QMessageBox::question(nullptr, tr("清理图片"),
+        tr("删除 %1 个已不被贴图或保存会话引用的文件？此操作不可撤销。")
+            .arg(paths.size()), QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No) != QMessageBox::Yes) return;
+    showMessage(tr("已清理 %1 个文件。").arg(pins_.cleanupImages(paths)));
+  });
   trayMenu_->addSeparator();
   QAction* quitAction = trayMenu_->addAction(tr("退出"));
 
@@ -240,7 +254,8 @@ bool AppController::applySettings(const core::Settings& settings) {
   if (!store.save(settings_, &error)) {
     showMessage(tr("设置已生效，但保存失败：%1").arg(error));
   }
-  if (!platform::setAutostart(settings_.autostart)) {
+  if (!qEnvironmentVariableIsSet("STICKYSNAP_TEST_DATA_DIR") &&
+      !platform::setAutostart(settings_.autostart)) {
     showMessage(tr("开机自启设置失败。"));
   }
   updateTrayTexts();
@@ -338,22 +353,30 @@ void AppController::pinImageFile() {
     showMessage(tr("无法读取文件：%1").arg(path));
     return;
   }
-  const QByteArray bytes = file.readAll();
-  file.close();
-
+  if (file.size() > core::kMaxImageFileBytes) {
+    showMessage(tr("图片文件过大（上限 64 MiB）。"));
+    return;
+  }
   const QString suffix = QFileInfo(path).suffix().toLower();
   static const QStringList animatedSuffixes = {QStringLiteral("gif"),
                                                QStringLiteral("apng"),
                                                QStringLiteral("webp")};
   if (animatedSuffixes.contains(suffix)) {
+    const QByteArray bytes = file.read(core::kMaxImageFileBytes + 1);
     if (!pins_.createAnimatedPin(bytes, suffix, QCursor::pos() + QPoint(12, 12))) {
       showMessage(tr("无法播放该动图，已放弃贴图。"));
     }
     return;
   }
 
-  QImage image;
-  image.loadFromData(bytes);
+  QImageReader reader(&file);
+  reader.setAutoTransform(true);
+  const QSize size = reader.size();
+  if (size.isEmpty() || static_cast<qint64>(size.width()) * size.height() > core::kMaxImagePixels) {
+    showMessage(tr("图片尺寸过大或无法识别。"));
+    return;
+  }
+  const QImage image = reader.read();
   if (image.isNull()) {
     showMessage(tr("不是可识别的图片文件。"));
     return;
@@ -404,7 +427,7 @@ void AppController::showSettings() {
 
 void AppController::quit() {
   if (session_) session_->closeAll();
-  pins_.saveNow();
+  pins_.shutdown();
   QApplication::quit();
 }
 
