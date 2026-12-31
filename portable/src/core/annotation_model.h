@@ -4,6 +4,8 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QPoint>
+#include <QRect>
+#include <QSize>
 #include <QVector>
 
 class QPainter;
@@ -50,6 +52,11 @@ class AnnotationModel {
 
 // Draws one stroke with the same style flatten() uses (used for live preview).
 void paintShape(QPainter& painter, const Shape& shape);
+
+// Block-aligned image-pixel rectangle a mosaic stroke can touch (empty when
+// the stroke cannot paint anything). flatten() only pixelates this rectangle,
+// and a live preview only has to rebuild this part of the selection.
+QRect mosaicRegion(const Shape& shape, const QSize& imageSize);
 
 // 贴图标注的侧车持久化：shape 列表 ↔ JSON（贴图原图与标注分层存储，
 // 这样才能支持二次编辑）。解析失败返回 false 且不改动 model。

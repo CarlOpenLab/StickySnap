@@ -97,8 +97,11 @@ void drawStroke(QPainter& painter, const Shape& shape) {
   }
 }
 
-QImage pixelate(const QImage& source, int blockSize) {
-  QImage blocky = source.convertToFormat(QImage::Format_ARGB32);
+QImage pixelate(const QImage& source, int blockSize, const QRect& region) {
+  // Only the block-aligned region is pixelated; the caller guarantees the
+  // region covers everything the mask can touch, so the result is identical
+  // to pixelating the whole image (blocks stay aligned to the image origin).
+  QImage blocky = source.copy(region).convertToFormat(QImage::Format_ARGB32);
   const int width = blocky.width();
   const int height = blocky.height();
   blockSize = std::max(1, blockSize);
@@ -108,26 +111,24 @@ QImage pixelate(const QImage& source, int blockSize) {
     for (int bx = 0; bx < width; bx += blockSize) {
       const int blockWidth = std::min(blockSize, width - bx);
 
-      qint64 sumR = 0;
-      qint64 sumG = 0;
-      qint64 sumB = 0;
-      qint64 sumA = 0;
-      qint64 count = 0;
+      // 255 * blockSize^2 overflows int only past blockSize 2903.
+      int sumR = 0;
+      int sumG = 0;
+      int sumB = 0;
+      int sumA = 0;
       for (int y = by; y < by + blockHeight; ++y) {
-        const QRgb* line = reinterpret_cast<const QRgb*>(blocky.constScanLine(y));
+        const QRgb* line =
+            reinterpret_cast<const QRgb*>(blocky.constScanLine(y));
         for (int x = bx; x < bx + blockWidth; ++x) {
           sumR += qRed(line[x]);
           sumG += qGreen(line[x]);
           sumB += qBlue(line[x]);
           sumA += qAlpha(line[x]);
-          ++count;
         }
       }
-      if (count == 0) continue;
-      const QRgb average = qRgba(static_cast<int>(sumR / count),
-                                 static_cast<int>(sumG / count),
-                                 static_cast<int>(sumB / count),
-                                 static_cast<int>(sumA / count));
+      const int count = blockWidth * blockHeight;
+      const QRgb average =
+          qRgba(sumR / count, sumG / count, sumB / count, sumA / count);
       for (int y = by; y < by + blockHeight; ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(blocky.scanLine(y));
         for (int x = bx; x < bx + blockWidth; ++x) line[x] = average;
@@ -158,19 +159,49 @@ QPainterPath mosaicMask(const Shape& shape) {
   return stroker.createStroke(centerline);
 }
 
+int mosaicBlockSize(const Shape& shape) {
+  return std::max(1, qRound(kMosaicBlock * shapeScale(shape)));
+}
+
 void applyMosaic(QImage& target, const QImage& base, const Shape& shape) {
   if (shape.points.isEmpty()) return;
 
-  const QImage blocky =
-      pixelate(base, qRound(kMosaicBlock * shapeScale(shape)));
+  const int block = mosaicBlockSize(shape);
+  const QRect region = mosaicRegion(shape, base.size());
+  if (region.isEmpty()) return;
+  const QImage blocky = pixelate(base, block, region);
   QPainter painter(&target);
   painter.setRenderHint(QPainter::Antialiasing, false);
   painter.setCompositionMode(QPainter::CompositionMode_Source);
   painter.setClipPath(mosaicMask(shape), Qt::ReplaceClip);
-  painter.drawImage(0, 0, blocky);
+  painter.drawImage(region.topLeft(), blocky);
 }
 
 }  // namespace
+
+QRect mosaicRegion(const Shape& shape, const QSize& imageSize) {
+  if (shape.points.isEmpty() || imageSize.isEmpty()) return {};
+  const int block = mosaicBlockSize(shape);
+  // boundingRect() of the stroked path is a superset of the painted area
+  // (round caps and joins included); the raster engine may sample up to a
+  // pixel outside it, and toAlignedRect() rounds to nearest.
+  const QRect bounds = mosaicMask(shape).boundingRect().toAlignedRect();
+  const QRect padded = bounds.adjusted(-2, -2, 2, 2);
+  const auto floorTo = [block](int v) {
+    return v >= 0 ? (v / block) * block : -((-v + block - 1) / block) * block;
+  };
+  const auto ceilTo = [block](int v) {
+    return v >= 0 ? ((v + block - 1) / block) * block
+                  : -((-v) / block) * block;
+  };
+  const int left = floorTo(padded.left());
+  const int top = floorTo(padded.top());
+  const QRect aligned(left, top, ceilTo(padded.right() + 1) - left,
+                      ceilTo(padded.bottom() + 1) - top);
+  // The image origin is block-aligned, so the clipped rectangle still starts
+  // on a block boundary and pixelate() produces the whole-image blocks.
+  return aligned.intersected(QRect(QPoint(0, 0), imageSize));
+}
 
 void AnnotationModel::addShape(Shape shape) {
   shapes_.push_back(std::move(shape));
@@ -186,11 +217,15 @@ void AnnotationModel::clear() { shapes_.clear(); }
 
 QImage AnnotationModel::flatten(const QImage& base) const {
   if (base.isNull()) return {};
+  if (shapes_.isEmpty()) return base;
 
   QImage result = base.convertToFormat(QImage::Format_ARGB32);
+  result.setDevicePixelRatio(1.0);
+  QImage source = base;
+  source.setDevicePixelRatio(1.0);
 
   for (const Shape& shape : shapes_) {
-    if (shape.type == ShapeType::Mosaic) applyMosaic(result, base, shape);
+    if (shape.type == ShapeType::Mosaic) applyMosaic(result, source, shape);
   }
 
   QPainter painter(&result);
@@ -205,6 +240,8 @@ QImage AnnotationModel::flatten(const QImage& base) const {
     }
   }
 
+  painter.end();
+  result.setDevicePixelRatio(base.devicePixelRatio());
   return result;
 }
 

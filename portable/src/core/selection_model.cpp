@@ -82,25 +82,31 @@ void SelectionModel::dragTo(const QPoint& pos, const QRect& bounds) {
   const bool clamped = !bounds.isNull();
   QRect r = orig_;
 
+  // qBound() is undefined for lo > hi, which happens when the selection is
+  // thinner than kMinAdjustPx and sits against a bounds edge: there is no
+  // room left to grow into. Staying inside bounds wins over the minimum size
+  // then, so the edge is pinned to the bound instead.
+  const auto clampInto = [](int v, int lo, int hi) {
+    return lo > hi ? lo : qBound(lo, v, hi);
+  };
+
   // Per-edge setters: clamp into bounds first, then keep kMinAdjustPx
   // against the fixed opposite edge.
   const auto setLeft = [&](int v) {
-    r.setLeft(clamped ? qBound(bounds.left(), v, orig_.right() - kMinAdjustPx)
-                      : qMin(v, orig_.right() - kMinAdjustPx));
+    const int hi = orig_.right() - kMinAdjustPx;
+    r.setLeft(clamped ? clampInto(v, bounds.left(), hi) : qMin(v, hi));
   };
   const auto setRight = [&](int v) {
-    r.setRight(clamped
-                   ? qBound(orig_.left() + kMinAdjustPx, v, bounds.right())
-                   : qMax(v, orig_.left() + kMinAdjustPx));
+    const int lo = orig_.left() + kMinAdjustPx;
+    r.setRight(clamped ? qBound(qMin(lo, bounds.right()), v, bounds.right()) : qMax(v, lo));
   };
   const auto setTop = [&](int v) {
-    r.setTop(clamped ? qBound(bounds.top(), v, orig_.bottom() - kMinAdjustPx)
-                     : qMin(v, orig_.bottom() - kMinAdjustPx));
+    const int hi = orig_.bottom() - kMinAdjustPx;
+    r.setTop(clamped ? clampInto(v, bounds.top(), hi) : qMin(v, hi));
   };
   const auto setBottom = [&](int v) {
-    r.setBottom(clamped
-                    ? qBound(orig_.top() + kMinAdjustPx, v, bounds.bottom())
-                    : qMax(v, orig_.top() + kMinAdjustPx));
+    const int lo = orig_.top() + kMinAdjustPx;
+    r.setBottom(clamped ? qBound(qMin(lo, bounds.bottom()), v, bounds.bottom()) : qMax(v, lo));
   };
 
   switch (adjust_) {
@@ -108,8 +114,12 @@ void SelectionModel::dragTo(const QPoint& pos, const QRect& bounds) {
       int mx = dx;
       int my = dy;
       if (clamped) {
-        mx = qBound(-orig_.left(), mx, bounds.right() + 1 - orig_.right());
-        my = qBound(-orig_.top(), my, bounds.bottom() + 1 - orig_.bottom());
+        // QRect edges are inclusive, so the rect fits while its right edge
+        // is at most bounds.right().
+        mx = clampInto(mx, bounds.left() - orig_.left(),
+                       bounds.right() - orig_.right());
+        my = clampInto(my, bounds.top() - orig_.top(),
+                       bounds.bottom() - orig_.bottom());
       }
       r.translate(mx, my);
       break;
