@@ -18,6 +18,7 @@ class SessionStoreTest : public QObject {
   void deserializeAcceptsUnknownKindAsImage();
   void saveWritesAndLoadsIndex();
   void loadMissingFileYieldsEmptyWithError();
+  void loadReportsInvalidEntriesButKeepsValidOnes();
 };
 
 void SessionStoreTest::serializeRoundTripsAllFields() {
@@ -146,6 +147,19 @@ void SessionStoreTest::loadMissingFileYieldsEmptyWithError() {
   const auto loaded = store.load(&error);
 
   QVERIFY(loaded.isEmpty());
+  QVERIFY(!error.isEmpty());
+}
+
+void SessionStoreTest::loadReportsInvalidEntriesButKeepsValidOnes() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  QFile file(dir.filePath("index.txt"));
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.write("broken row\ngood.png\t1\t2\t1\t255\t0\n");
+  file.close();
+  QString error;
+  const auto loaded = SessionStore(file.fileName()).load(&error);
+  QCOMPARE(loaded.size(), 1);
   QVERIFY(!error.isEmpty());
 }
 

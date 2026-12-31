@@ -46,6 +46,9 @@ class AnnotationModelTest : public QObject {
   void flattenMatchesPreviewRendering();
   void jsonRoundTripsShapes();
   void jsonRejectsGarbage();
+  void flattenUsesPhysicalPixels_data();
+  void flattenUsesPhysicalPixels();
+  void emptyFlattenSharesPixels();
 };
 
 void AnnotationModelTest::rectDrawsBorderButNotInterior() {
@@ -209,6 +212,38 @@ void AnnotationModelTest::jsonRejectsGarbage() {
                                       QJsonArray{QJsonObject{{"x", 1}, {"y", 2}}}}}}}}),
       &model));
   QVERIFY(model.empty());
+}
+
+void AnnotationModelTest::flattenUsesPhysicalPixels_data() {
+  QTest::addColumn<qreal>("dpr");
+  for (qreal dpr : {1.0, 1.25, 1.5, 2.0})
+    QTest::newRow(qPrintable(QString::number(dpr))) << dpr;
+}
+
+void AnnotationModelTest::flattenUsesPhysicalPixels() {
+  QFETCH(qreal, dpr);
+  QImage base = blackCanvas(200, 200);
+  base.setDevicePixelRatio(dpr);
+  AnnotationModel model;
+  Shape shape = makeShape(ShapeType::Pen, Qt::red, 4,
+                          {QPoint(20, 50), QPoint(100, 50)});
+  shape.scale = dpr;
+  model.addShape(shape);
+  const QImage out = model.flatten(base);
+  QCOMPARE(out.devicePixelRatio(), dpr);
+  QVERIFY(isReddish(out.pixelColor(60, 50)));
+  QCOMPARE(out.pixelColor(60, 70), QColor(Qt::black));
+  int thickness = 0;
+  for (int y = 30; y < 70; ++y)
+    if (isReddish(out.pixelColor(60, y))) ++thickness;
+  QVERIFY(qAbs(thickness - qRound(4 * dpr)) <= 1);
+  QCOMPARE(base.pixelColor(60, 50), QColor(Qt::black));
+}
+
+void AnnotationModelTest::emptyFlattenSharesPixels() {
+  const QImage base = blackCanvas();
+  const QImage out = AnnotationModel().flatten(base);
+  QCOMPARE(out.constBits(), base.constBits());
 }
 
 QTEST_MAIN(AnnotationModelTest)

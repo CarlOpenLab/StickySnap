@@ -70,7 +70,6 @@ QImage renderToolOnCapture(int tool, const QImage& base, qreal dpr = 1.0,
 
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, start);
   QTest::mouseMove(&overlay, move);
-  QTest::mouseMove(&overlay, end);
   QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, end);
   QTest::qWait(10);
 
@@ -108,6 +107,9 @@ class UiRenderTest : public QObject {
   void mosaicKeepsLogicalBlockSizeOnRetina();
   void previewStaysInsideSelection();
   void mosaicPreviewsPixelsWhileDragging();
+  void mosaicPreviewMatchesCommitWithExistingAnnotations();
+  void movingSelectionInvalidatesCache();
+  void colorPinUsesDensityOnce();
 };
 
 void UiRenderTest::overlaySelectionShowsToolbarAndCommits() {
@@ -501,6 +503,69 @@ void UiRenderTest::pinWindowRendersAtLogicalSize() {
   QVERIFY(!shot.isNull());
   QVERIFY(shot.save(scratchFile(QStringLiteral("stickysnap-pin.png"))));
   pin.close();
+}
+
+void UiRenderTest::mosaicPreviewMatchesCommitWithExistingAnnotations() {
+  QImage committed;
+  ui::OverlayWindow overlay(makeCapture(900, 600), core::Settings{},
+      [&](const QImage& image, const QPoint&) { committed = image; }, [] {});
+  overlay.show();
+  QTest::qWait(10);
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(500, 400));
+  auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
+  QVERIFY(toolbar);
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(106, 19));
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(180, 190));
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(380, 290));
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(164, 19));
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(210, 210));
+  QTest::mouseMove(&overlay, QPoint(330, 260));
+  const QImage preview = overlay.grab().toImage();
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(330, 260));
+  QTest::keyClick(&overlay, Qt::Key_Return);
+  QVERIFY(!committed.isNull());
+  QCOMPARE(preview.copy(QRect(220, 215, 60, 30)).convertToFormat(QImage::Format_ARGB32),
+           committed.copy(QRect(120, 115, 60, 30)).convertToFormat(QImage::Format_ARGB32));
+}
+
+void UiRenderTest::movingSelectionInvalidatesCache() {
+  const auto capture = makeCapture(900, 600);
+  ui::OverlayWindow overlay(capture, core::Settings{}, [](const QImage&, const QPoint&) {}, [] {});
+  overlay.show();
+  QTest::qWait(10);
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(100, 100));
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(500, 400));
+  auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
+  QVERIFY(toolbar);
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(106, 19));
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(180, 190));
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(380, 290));
+  overlay.grab();
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(106, 19));
+  QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(300, 300));
+  QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(350, 330));
+  const QImage frame = overlay.grab().toImage();
+  QCOMPARE(frame.pixelColor(170, 350), capture.image.pixelColor(170, 350));
+  QVERIFY(isAnnotationBlue(frame.pixelColor(280, 245)));
+}
+
+void UiRenderTest::colorPinUsesDensityOnce() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  QFile file(dir.filePath("color.json"));
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.write("{\"color\":\"#ff0000\",\"size\":96}");
+  file.close();
+  core::PinSession state;
+  state.kind = core::PinKind::Color;
+  state.dpr = 2.0;
+  ui::PinWindow pin(QImage(), file.fileName(), state);
+  QCOMPARE(pin.size(), QSize(96, 96));
+  const QImage image = pin.exportImage();
+  QCOMPARE(image.size(), QSize(192, 192));
+  QCOMPARE(image.pixelColor(180, 96), QColor(Qt::red));
+  QCOMPARE(image.pixelColor(1, 96).alpha(), 0);
 }
 
 QTEST_MAIN(UiRenderTest)

@@ -27,6 +27,7 @@ class SelectionModelTest : public QObject {
   void moveTranslatesRect();
   void moveClampsToBounds();
   void adjustWritesBackToRect();
+  void tinyEdgeSelectionStaysWithinBounds();
 };
 
 void SelectionModelTest::dragProducesNormalizedRect() {
@@ -190,7 +191,7 @@ void SelectionModelTest::moveClampsToBounds() {
   const QRect bounds(QPoint(0, 0), QSize(200, 120));
   QVERIFY(selection.beginMove(QPoint(100, 70)));
   selection.dragTo(QPoint(500, 70), bounds);  // clips flush to the right edge
-  QCOMPARE(selection.rect(), QRect(QPoint(101, 40), QSize(100, 60)));
+  QCOMPARE(selection.rect(), QRect(QPoint(100, 40), QSize(100, 60)));
 }
 
 void SelectionModelTest::adjustWritesBackToRect() {
@@ -202,6 +203,21 @@ void SelectionModelTest::adjustWritesBackToRect() {
   // further hit tests see the new border.
   QCOMPARE(selection.handleAt(QPoint(176, 70)), Handle::E);
   QCOMPARE(selection.handleAt(QPoint(100, 70)), Handle::Move);
+}
+
+void SelectionModelTest::tinyEdgeSelectionStaysWithinBounds() {
+  const QRect bounds(0, 0, 100, 100);
+  for (Handle handle : {Handle::NW, Handle::NE, Handle::SW, Handle::SE}) {
+    SelectionModel selection;
+    const QPoint origin(handle == Handle::NW || handle == Handle::SW ? 0 : 97,
+                        handle == Handle::NW || handle == Handle::NE ? 0 : 97);
+    selection.setRect(QRect(origin, QSize(3, 3)));
+    QVERIFY(selection.beginResize(handle, origin));
+    selection.dragTo(origin + QPoint(200, 200), bounds);
+    QVERIFY(bounds.contains(selection.rect()));
+    selection.dragTo(origin - QPoint(200, 200), bounds);
+    QVERIFY(bounds.contains(selection.rect()));
+  }
 }
 
 QTEST_GUILESS_MAIN(SelectionModelTest)
