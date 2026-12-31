@@ -26,7 +26,7 @@ jobs:
             libx11-dev libxext-dev libgl1-mesa-dev libegl1-mesa-dev \
             libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 \
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
-            desktop-file-utils
+            desktop-file-utils xvfb xauth
 
       - name: Install Qt 6.8
         uses: jurplel/install-qt-action@v4
@@ -58,6 +58,9 @@ jobs:
           test -x dist/StickySnap-linux-x86_64.AppImage
           dist/StickySnap-linux-x86_64.AppImage --appimage-extract >/dev/null
           test -x squashfs-root/AppRun
+          # Structure alone is not proof: the bundle has to start and find its
+          # image plugins, so run the packaged binary under a virtual X server.
+          xvfb-run -a squashfs-root/AppRun --check-runtime
           rm -rf squashfs-root
           dpkg-deb --info dist/StickySnap-linux-x86_64.deb | grep -E 'Package:|Version:|Architecture:'
           tar -tzf dist/StickySnap-linux-x86_64.tar.gz | grep -q 'StickySnap-linux/AppRun'
