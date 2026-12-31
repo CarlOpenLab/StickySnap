@@ -66,6 +66,8 @@ void activateApplication() {
 }
 
 QString appDataDirectory() {
+  const QString testPath = qEnvironmentVariable("STICKYSNAP_TEST_DATA_DIR");
+  if (!testPath.isEmpty()) return ensureDirectory(testPath);
   QString base = QStandardPaths::writableLocation(
       QStandardPaths::GenericConfigLocation);
   if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/.config");

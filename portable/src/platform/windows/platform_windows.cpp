@@ -70,6 +70,8 @@ void activateApplication() {
 }
 
 QString appDataDirectory() {
+  const QString testPath = qEnvironmentVariable("STICKYSNAP_TEST_DATA_DIR");
+  if (!testPath.isEmpty()) return ensureDirectory(testPath);
   // GenericDataLocation is %APPDATA% (Roaming) on Windows, so this lands on
   // the same directory the native build uses: %APPDATA%\StickySnap.
   QString base =
@@ -104,6 +106,7 @@ void openScreenRecordingSettings() {
 void configureOverlayWindow(QWidget* window) {
   HWND hwnd = hwndOf(window);
   if (!hwnd) return;
+  SetPropW(hwnd, L"StickySnapOverlay", reinterpret_cast<HANDLE>(1));
   restyleExStyle(hwnd, WS_EX_TOOLWINDOW, 0);
   excludeFromCapture(hwnd);
   raiseTopmost(hwnd);
