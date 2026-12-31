@@ -187,10 +187,12 @@ void PinManagerTest::failedCreationDoesNotEnterIndex() {
 void PinManagerTest::failedIndexCommitPreservesFile() {
   const QString index = platform::sessionIndexPath();
   QVERIFY(QDir().mkpath(index));
+  // Declared before the manager: ~PinManager retries the commit and notifies,
+  // so the sink's capture has to outlive it.
+  QString message;
   ui::PinManager manager;
   QVERIFY(manager.createColorPin(Qt::red, QPoint(40, 40)));
-  QString message;
-  manager.setNotifySink([&](const QString& text) { message = text; });
+  manager.setNotifySink([&message](const QString& text) { message = text; });
   manager.saveNow();
   QVERIFY(!message.isEmpty());
   QVERIFY(QFileInfo(index).isDir());
