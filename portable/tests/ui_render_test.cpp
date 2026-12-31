@@ -515,10 +515,10 @@ void UiRenderTest::mosaicPreviewMatchesCommitWithExistingAnnotations() {
   QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(500, 400));
   auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
   QVERIFY(toolbar);
-  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(106, 19));
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(119, 19));
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(180, 190));
   QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(380, 290));
-  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(164, 19));
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(177, 19));
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(210, 210));
   QTest::mouseMove(&overlay, QPoint(330, 260));
   const QImage preview = overlay.grab().toImage();
@@ -538,16 +538,16 @@ void UiRenderTest::movingSelectionInvalidatesCache() {
   QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(500, 400));
   auto* toolbar = overlay.findChild<ui::ToolbarWidget*>();
   QVERIFY(toolbar);
-  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(106, 19));
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(119, 19));
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(180, 190));
   QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(380, 290));
   overlay.grab();
-  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(106, 19));
+  QTest::mouseClick(toolbar, Qt::LeftButton, Qt::NoModifier, QPoint(119, 19));
   QTest::mousePress(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(300, 300));
   QTest::mouseRelease(&overlay, Qt::LeftButton, Qt::NoModifier, QPoint(350, 330));
   const QImage frame = overlay.grab().toImage();
   QCOMPARE(frame.pixelColor(170, 350), capture.image.pixelColor(170, 350));
-  QVERIFY(isAnnotationBlue(frame.pixelColor(280, 245)));
+  QVERIFY(isAnnotationRed(frame.pixelColor(280, 245)));
 }
 
 void UiRenderTest::colorPinUsesDensityOnce() {
